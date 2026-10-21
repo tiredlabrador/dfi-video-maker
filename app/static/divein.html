@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dive In — DFI Video Maker</title>
+<title>Video Processor — DFI Video Maker</title>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/divein.css">
 </head>
@@ -27,12 +27,12 @@
   <div class="brand"><span class="mark">DFI</span> Video Maker</div>
   <nav class="appswitch" aria-label="Video type">
     <a href="/">The Dig</a>
-    <a href="/static/divein.html" aria-current="page">Dive In</a>
+    <a href="/static/divein.html" aria-current="page">Video Processor</a>
   </nav>
   <div class="spacer"></div>
   <div class="status" id="health" aria-live="polite">Connecting…</div>
   <div class="actions">
-    <button type="button" class="btn btn--ghost" id="preview-btn" title="Render the clip under the playhead, small and short, with sound and every effect">Preview clip</button>
+    <button type="button" class="btn btn--ghost" id="preview-btn" title="Render a few seconds from the playhead, small, with sound and every effect">Preview clip</button>
     <button type="button" class="btn" id="export-btn">Export</button>
   </div>
 </header>
@@ -41,21 +41,11 @@
   <!-- ══ Project: what goes in ══════════════════════════════════════ -->
   <aside class="pane pane--project" aria-label="Project">
     <section class="section">
-      <div class="section-head"><h2>Mix</h2></div>
-      <button type="button" class="filecard" id="audio-drop">
-        <span class="thumb"><svg><use href="#i-music"/></svg></span>
-        <span class="what"><span class="name" id="audio-label">Choose the mix</span>
-          <span class="sub" id="audio-hint">or drop it anywhere</span></span>
-      </button>
-      <input type="file" id="audio-input" accept="audio/*,.mp3,.wav,.flac,.m4a,.aiff" hidden>
-    </section>
-
-    <section class="section">
-      <div class="section-head"><h2>Camera footage</h2><span class="tag">optional</span></div>
+      <div class="section-head"><h2>Footage</h2><span class="tag" id="footage-tag" hidden>optional</span></div>
       <button type="button" class="filecard" id="footage-drop">
         <span class="thumb"><svg><use href="#i-film"/></svg></span>
-        <span class="what"><span class="name" id="footage-label">Choose the footage folder</span>
-          <span class="sub" id="footage-hint">or drop it anywhere</span></span>
+        <span class="what"><span class="name" id="footage-label">Choose a folder of clips</span>
+          <span class="sub" id="footage-hint">or drop clips or a folder anywhere</span></span>
       </button>
       <input type="hidden" id="footage-folder">
       <p class="small muted footage-status" id="footage-status"></p>
@@ -66,7 +56,20 @@
       <label class="switch" id="lut-row" hidden>D-Log colour fix<input type="checkbox" id="lut-on" checked></label>
     </section>
 
-    <section class="section">
+    <section class="section" id="mix-section">
+      <div class="section-head"><h2>Mix</h2><span class="tag" id="mix-tag">optional</span></div>
+      <button type="button" class="filecard" id="audio-drop">
+        <span class="thumb"><svg><use href="#i-music"/></svg></span>
+        <span class="what"><span class="name" id="audio-label">Choose the mix</span>
+          <span class="sub" id="audio-hint">to cut clips from a DJ set</span></span>
+      </button>
+      <input type="file" id="audio-input" accept="audio/*,.mp3,.wav,.flac,.m4a,.aiff" hidden>
+      <div class="footage-actions" id="audio-actions" hidden>
+        <button type="button" class="link" id="audio-clear" title="Work on the footage clips on their own">Remove</button>
+      </div>
+    </section>
+
+    <section class="section" id="photo-section">
       <div class="section-head"><h2>Photo</h2><span class="tag">optional</span></div>
       <button type="button" class="filecard" id="photo-drop">
         <span class="thumb" id="photo-thumb"><svg><use href="#i-photo"/></svg></span>
@@ -76,7 +79,7 @@
       <input type="file" id="photo-input" accept="image/*" hidden>
     </section>
 
-    <section class="section">
+    <section class="section" id="details-section">
       <div class="section-head"><h2>Details</h2></div>
       <div class="details-grid">
         <div><label class="label" for="artist">Artist</label>
@@ -90,7 +93,7 @@
   <!-- ══ Viewer: the moment under the playhead ══════════════════════ -->
   <main class="viewer" aria-label="Viewer">
     <div class="viewer-head">
-      <div class="clip-title"><strong id="clip-title">No mix yet</strong> <span class="muted small" id="clip-range"></span></div>
+      <div class="clip-title"><strong id="clip-title">No footage yet</strong> <span class="muted small" id="clip-range"></span></div>
       <div class="spacer"></div>
       <div class="seg" role="radiogroup" aria-label="This clip uses" id="source-seg" hidden>
         <button type="button" role="radio" data-value="video" aria-checked="true"><svg width="14" height="14"><use href="#i-film"/></svg> Footage</button>
@@ -102,7 +105,7 @@
 
     <div class="viewer-area" id="viewer-area">
       <div class="stage" id="stage">
-        <div class="stage-empty" id="stage-empty"><p id="empty-title">Start with the mix</p><p class="muted" id="empty-text">Choose it on the left, or drop it anywhere on this page.</p></div>
+        <div class="stage-empty" id="stage-empty"><p id="empty-title">Start with your footage</p><p class="muted" id="empty-text">Drop clips or a folder anywhere on this page, or choose them on the left.</p></div>
         <div class="frame" id="frame" hidden>
           <img id="still" alt="Live preview" draggable="false" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
           <canvas id="draft" hidden></canvas>
@@ -137,7 +140,7 @@
       <div class="seg format-seg" role="radiogroup" aria-label="Format" id="format-choice">
         <button type="button" role="radio" data-value="4:5" aria-checked="true" title="Instagram posts">4:5 video</button>
         <button type="button" role="radio" data-value="9:16" aria-checked="false" title="Reels and Stories">9:16 video</button>
-        <button type="button" role="radio" data-value="square" aria-checked="false" title="The still for SoundCloud, made from the photo">1:1 JPG</button>
+        <button type="button" role="radio" data-value="square" aria-checked="false" title="The still for SoundCloud, made from the photo" id="square-choice">1:1 JPG</button>
       </div>
     </div>
     <audio id="listen" preload="auto" hidden></audio>
@@ -178,7 +181,7 @@
         <button type="button" role="radio" data-value="level" aria-checked="true">Follow volume</button>
         <button type="button" role="radio" data-value="kicks" aria-checked="false">Follow kicks</button>
       </div>
-      <label class="switch" title="The photo's ghost jumps on each hit">Twitch on hits<input type="checkbox" id="twitch" checked></label>
+      <label class="switch" title="The ghost jumps on each hit in the sound">Twitch on hits<input type="checkbox" id="twitch" checked></label>
     </section>
 
     <section class="section">
@@ -217,6 +220,11 @@
 
 <!-- ══ Timeline ═════════════════════════════════════════════════════ -->
 <section class="dock" id="timeline" aria-label="Timeline">
+  <div class="clip-strip" id="clip-strip" hidden>
+    <input type="range" id="clip-scrub" min="0" max="1" step="0.01" value="0" aria-label="Where in the clip">
+    <div class="clip-cards" id="clip-cards"></div>
+  </div>
+  <div id="mix-dock">
   <div class="dock-bar">
     <div class="clip-chips" id="clip-chips"></div>
     <button type="button" class="btn btn--small btn--ghost" id="add-clip" title="Add a clip at the playhead (A)"><svg><use href="#i-plus"/></svg> Clip</button>
@@ -231,7 +239,8 @@
   </div>
   <canvas id="overview-canvas" title="The whole mix: click to go there"></canvas>
   <canvas id="closeup-canvas"></canvas>
-  <div class="dock-empty" id="dock-empty">The mix appears here once it’s chosen.</div>
+  <div class="dock-empty" id="dock-empty">Your clips appear here once they’re chosen.</div>
+  </div>
 </section>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
@@ -242,6 +251,7 @@
 <script src="/static/divein/timeline.js"></script>
 <script src="/static/divein/transport.js"></script>
 <script src="/static/divein/media.js"></script>
+<script src="/static/divein/clips.js"></script>
 <script src="/static/divein/export.js"></script>
 <script src="/static/divein/main.js"></script>
 </body>

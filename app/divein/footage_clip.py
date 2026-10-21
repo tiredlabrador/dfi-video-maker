@@ -183,6 +183,105 @@ def _picture_size(video: str) -> tuple[int, int]:
     return w, h
 
 
+BAR_DARK = 6              # a black bar: 99% of each row no brighter than this (0-255), in every sample
+EDGE_FLOOR = 4            # the picture beside it: at least half of the row this bright, in some sample
+RIPPLE = 12               # rows past a bar's end searched for its real edge (compression smears it)
+MIN_BAR = 0.02            # bars thinner than this share of the frame are left alone
+SHAVE = 2                 # pixels taken off a found edge, where the encoder blurs bar into picture
+BOX_SAMPLES = 16          # frames looked at, spread through the clip
+
+
+def clip_length(video: str) -> float:
+    """How long the clip's picture lasts, in seconds (the file's length if the picture won't say)."""
+    result = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                             "stream=duration:format=duration", "-of", "json", video],
+                            capture_output=True, text=True)
+    try:
+        info = json.loads(result.stdout)
+    except ValueError:
+        info = {}
+    for value in [*(s.get("duration") for s in info.get("streams") or []),
+                  (info.get("format") or {}).get("duration")]:
+        try:
+            if float(value) > 0:
+                return float(value)
+        except (TypeError, ValueError):
+            continue
+    raise ValueError("That clip's length couldn't be read. Is it a damaged video?")
+
+
+def _bar(rows: np.ndarray) -> int:
+    """
+    How many rows of `rows` (the lightest each pixel got in any sample, from
+    the frame's edge inward) are a black bar.
+
+    A bar is black right across. The picture beside it is lit right across,
+    however dimly: a lamp in a dark room lights a few pixels of a row, not
+    half of it, so it isn't taken for a bar's edge. Compression can smear a
+    few dim rows into the bar, so the edge is looked for a little way past.
+    """
+    top = np.percentile(rows, 99, axis=1)
+    middle = np.median(rows, axis=1)
+    dark = top <= BAR_DARK
+    n = int(np.argmin(dark)) if not dark.all() else rows.shape[0]
+    if n < MIN_BAR * rows.shape[0] or n >= rows.shape[0]:
+        return 0
+    ahead = middle[n:n + RIPPLE]
+    lit = np.nonzero(ahead >= EDGE_FLOOR)[0]
+    if not lit.size:
+        return 0                                   # darkness fading in: the room, not a bar
+    edge = n + int(lit[0])
+    if middle[edge] <= top[n - 1] or middle[edge] < middle[n - 1] + 3:
+        # Not a clear step up from the bar: either a dim smear before the
+        # picture proper (compression), or darkness fading in (the room).
+        jump = np.nonzero(ahead >= max(24.0, 4 * middle[edge]))[0]
+        if not jump.size:
+            return 0
+        edge = n + int(jump[0])
+    return edge + SHAVE
+
+
+def picture_box(video) -> tuple[int, int, int, int] | None:
+    """
+    Where the real picture sits inside black bars, as (x, y, w, h) the right
+    way up, or None if it fills the frame (or the file can't be read).
+
+    Looks at a frame from every part of the clip, so a scene that's dark for
+    a while isn't taken for a bar: a bar is black in every one of them.
+    """
+    video = str(video)
+    try:
+        w, h = _picture_size(video)
+        seconds = clip_length(video)
+    except ValueError:
+        return None
+    def grab(at: float) -> np.ndarray | None:
+        # Jump to that moment and decode just one frame: an hour-long file is
+        # never read through, so this is quick even on a drive in the cloud.
+        result = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{at:.3f}", "-i", video,
+                                 "-map", "0:v:0", "-frames:v", "1",
+                                 "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"],
+                                capture_output=True)
+        if result.returncode != 0 or len(result.stdout) != w * h:
+            return None
+        return np.frombuffer(result.stdout, np.uint8).reshape(h, w)
+    times = [i * seconds / BOX_SAMPLES for i in range(BOX_SAMPLES)]
+    with ThreadPoolExecutor(4) as pool:
+        frames = [f for f in pool.map(grab, times) if f is not None]
+    if not frames:
+        return None
+    lightest = np.max(frames, axis=0)
+    top, bottom = _bar(lightest), _bar(lightest[::-1])
+    left, right = _bar(lightest.T), _bar(lightest.T[::-1])
+    if not (top or bottom or left or right):
+        return None
+    x, y = _even(left + 0.5), _even(top + 0.5)            # rounded inward, to even pixels
+    bw, bh = (w - right - x) // 2 * 2, (h - bottom - y) // 2 * 2
+    if bw < w / 4 or bh < h / 4:
+        return None                                     # mostly black: not bars, a dark clip
+    return x, y, bw, bh
+
+
 def _picture_filters(iw, ih, w, h, cx, cy, zoom, adjust, backdrop_cfg) -> str:
     """
     The ffmpeg filters that frame the footage in a w x h frame. `adjust` are
@@ -234,25 +333,30 @@ def _quoted(path: str) -> str:
     return "'" + path.replace("\\", "\\\\").replace("'", r"'\''") + "'"
 
 
-def render(video: str, video_t: float, mix_path: str, mix_t: float, rate: float,
+def render(video: str, video_t: float, mix_path: str | None, mix_t: float, rate: float,
            seconds: float, out_path: str, cfg: dict, fps: float, lut: str | None = None,
            width: int | None = None, cx: float = 0.5, cy: float = 0.5, zoom: float = 1.0,
-           progress=None, look=None, gain: float = 1.0) -> str:
+           progress=None, look=None, gain: float = 1.0, box=None) -> str | None:
     """
     Cut `seconds` of footage from `video_t` (seconds after the picture starts)
     with the mix from `mix_t` under it. Alongside, saves the camera's own sound
     for the same stretch, for `measure`; returns where.
 
+    With no mix (`mix_path` None), the clip keeps its own sound, and there's
+    nothing to measure: returns None.
+
     `look(width, height)`, if given, makes a FootageLook to draw each frame
-    through (black and white, grain and so on).
+    through (black and white, grain and so on). `box` (x, y, w, h) is the part
+    of the picture to use: the picture inside black bars, from `picture_box`.
     """
+    own_sound = mix_path is None
     first_frame = round(video_t * fps) / fps
     if first_frame < 0:
         raise ValueError("That clip starts before the camera's picture does.")
     # ffmpeg counts from the start of the file, which can be before the picture.
     picture_start, file_start = _start_times(video)
     seek = first_frame + picture_start - file_start - EARLY
-    camera_sound = out_path + ".camera.f32"
+    camera_sound = None if own_sound else out_path + ".camera.f32"
     # The picture can only start on a frame; start the sound at that same instant.
     mix_start = mix_t + (first_frame - video_t) / rate
     w, h = cfg["canvas"]["width"], cfg["canvas"]["height"]
@@ -266,7 +370,11 @@ def render(video: str, video_t: float, mix_path: str, mix_t: float, rate: float,
     if lut:
         adjust.append(f"lut3d=file={_quoted(lut)}")
     iw, ih = _picture_size(video)
-    filters = [_picture_filters(iw, ih, w, h, cx, cy, zoom, adjust, cfg["backdrop"]),
+    pre = []
+    if box:
+        bx, by, iw, ih = (int(v) for v in box)
+        pre = [f"crop={iw}:{ih}:{bx}:{by}"]
+    filters = [*pre, _picture_filters(iw, ih, w, h, cx, cy, zoom, adjust, cfg["backdrop"]),
                "format=yuv420p"]
     ex = cfg["export"]
     preview = width is not None
@@ -276,17 +384,23 @@ def render(video: str, video_t: float, mix_path: str, mix_t: float, rate: float,
               "-pix_fmt", "yuv420p",
               "-c:a", "aac", "-ac", "2", "-ar", "44100", "-b:a", "192k",
               "-t", f"{seconds:.4f}", "-movflags", "+faststart", out_path]
-    check = ["-map", "0:a:0?", "-ac", "1", "-ar", str(MATCH_SR), "-t", f"{seconds:.4f}",
-             "-f", "f32le", camera_sound]
+    check = [] if own_sound else ["-map", "0:a:0?", "-ac", "1", "-ar", str(MATCH_SR),
+                                  "-t", f"{seconds:.4f}", "-f", "f32le", camera_sound]
+    # The sound: the mix from its matching instant, or the clip's own from the same seek.
+    sound_in = ["-ss", f"{max(0.0, seek):.4f}", "-t", f"{seconds + 1:.4f}", "-i", video] \
+        if own_sound else ["-ss", f"{max(0.0, mix_start):.4f}", "-t", f"{seconds:.4f}",
+                           "-i", mix_path]
+    sound_map = ["-map", "1:a:0?"] if own_sound else ["-map", "1:a:0"]
+    if look is None and own_sound:
+        sound_in, sound_map = [], ["-map", "0:a:0?"]       # the same file: read it once
     if look is not None:
-        _render_looked(video, seek, filters[:-1], w, h, fps, mix_path, mix_start, seconds,
+        _render_looked(video, seek, filters[:-1], w, h, fps, sound_in, sound_map, seconds,
                        encode, check, look(w, h), progress)
         return camera_sound
     command = ["ffmpeg", "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
                # A hair early, so the frame at first_frame is the first one kept.
                "-ss", f"{max(0.0, seek):.4f}", "-i", video,
-               "-ss", f"{max(0.0, mix_start):.4f}", "-t", f"{seconds:.4f}", "-i", mix_path,
-               "-map", "0:v:0", "-map", "1:a:0", "-vf", ",".join(filters),
+               *sound_in, "-map", "0:v:0", *sound_map, "-vf", ",".join(filters),
                "-c:v", "libx264", "-preset", "veryfast" if preview else ex["preset"],
                "-crf", str(23 if preview else ex["crf"]),
                "-maxrate", f"{ex['max_mbps']}M", "-bufsize", f"{2 * ex['max_mbps']}M",
@@ -294,8 +408,7 @@ def render(video: str, video_t: float, mix_path: str, mix_t: float, rate: float,
                "-c:a", "aac", "-ac", "2", "-ar", "44100", "-b:a", "192k",
                "-t", f"{seconds:.4f}", "-movflags", "+faststart", out_path,
                # The camera's own sound for the same stretch, for checking.
-               "-map", "0:a:0?", "-ac", "1", "-ar", str(MATCH_SR), "-t", f"{seconds:.4f}",
-               "-f", "f32le", camera_sound]
+               *check]
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     for line in process.stdout:
         if progress and line.startswith("out_time_us="):
@@ -311,12 +424,12 @@ def render(video: str, video_t: float, mix_path: str, mix_t: float, rate: float,
     return camera_sound
 
 
-def _render_looked(video, seek, filters, w, h, fps, mix_path, mix_start, seconds,
+def _render_looked(video, seek, filters, w, h, fps, sound_in, sound_map, seconds,
                    encode, check, look, progress):
     """
     The same cut, with every frame drawn through the look on its way: one
     ffmpeg reads and crops the footage, Python draws each frame, a second
-    ffmpeg encodes it with the mix underneath.
+    ffmpeg encodes it with the sound underneath.
     """
     rate = str(Fraction(fps).limit_denominator(1001))
     frames = int(round(seconds * fps))
@@ -328,8 +441,7 @@ def _render_looked(video, seek, filters, w, h, fps, mix_path, mix_start, seconds
     writer = subprocess.Popen(
         ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
          "-s", f"{w}x{h}", "-r", rate, "-i", "pipe:0",
-         "-ss", f"{max(0.0, mix_start):.4f}", "-t", f"{seconds:.4f}", "-i", mix_path,
-         "-map", "0:v:0", "-map", "1:a:0", *encode],
+         *sound_in, "-map", "0:v:0", *sound_map, *encode],
         stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     size = w * h * 3
     # Several frames are drawn at once (numpy and Pillow do the heavy lifting

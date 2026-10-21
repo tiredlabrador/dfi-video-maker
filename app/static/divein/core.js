@@ -40,6 +40,11 @@ const state = {
   detail: null,           // the same, finer, for the close-up
   transitions: [],        // rough seconds where one record gives way to the next
   footage: null,          // {audio, matches}: where the mix was filmed
+  // Clips on their own (no mix)
+  clips: null,            // {token, folder, names, list}: the clips read from the footage
+  clipTime: 0,            // the playhead, in seconds into the selected clip
+  clipFraming: {},        // clip name -> {cx, cy, zoom}
+  clipSkip: new Set(),    // clip names left out of the export
   view: { start: 0, span: 240 },   // which part of the mix the close-up shows
   // Playing
   playhead: 0,            // the moment of the mix the viewer shows, in seconds

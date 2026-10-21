@@ -32,6 +32,7 @@ document.addEventListener('DOMContentLoaded', () => {
   wireTransport();
   wireMedia();
   wireExport();
+  wireClips();
 
   wireSegment('colour-choice', (v) => { state.colour = v; renderChips(); drawTimeline(); designChanged(0); });
   wireSegment('motion-choice', (v) => { state.motion = v; designChanged(0); });
@@ -60,6 +61,7 @@ document.addEventListener('DOMContentLoaded', () => {
     $('overrides').value = '{}'; state.overrides = {}; prepareDraftSources(); designChanged(0);
   });
 
+  updateMode();
   applyLook();
   scheduleFootageGraphics(0);
   renderChips();

@@ -42,7 +42,8 @@ async function mixChosen(info, fresh) {
   state.detail = null;
   state.transitions = [];
   state.footage = null;
-  show($('lut-row'), false);
+  clipsRequest += 1;                      // a mix takes over from clips being read
+  updateMode();
   $('footage-status').textContent = '';
   if (fresh) {
     state.starts = [];
@@ -120,7 +121,7 @@ async function findFootage(quiet = false) {
       return;
     }
     state.footage = { audio: token, matches: s.footage.matches };
-    show($('lut-row'), s.footage.matches.some((m) => m.log));
+    showLog();
     status.textContent = footageSummary(s.footage);
     renderChips();                        // filmed clips now offer the footage
     drawTimeline();
@@ -129,35 +130,43 @@ async function findFootage(quiet = false) {
   }, 400);
 }
 
-const VIDEO_FILE = /\.(mp4|mov)$/i;
+const VIDEO_FILE = /\.(mp4|mov|m4v)$/i;
 
 /** Show the chosen folder (or none) on the footage box. */
 function showFolder(path) {
   $('footage-folder').value = path || '';
   const parts = (path || '').split('/').filter(Boolean);
   const where = parts.slice(parts[0] === 'Volumes' ? 1 : 0, -1).join(' › ');
-  $('footage-label').textContent = parts.length ? parts[parts.length - 1] : 'Choose the footage folder';
-  $('footage-hint').textContent = parts.length ? (where || '/') : 'or drop it anywhere';
+  $('footage-label').textContent = parts.length ? parts[parts.length - 1] : 'Choose a folder of clips';
+  $('footage-hint').textContent = parts.length ? (where || '/') : 'or drop clips or a folder anywhere';
   $('footage-drop').title = path || 'Click to choose the folder, or drop it anywhere on this page';
   $('footage-drop').classList.toggle('is-set', Boolean(path));
   show($('footage-actions'), Boolean(path));
 }
 
-/** A folder was chosen or dropped: remember it, and look for the mix in it. */
-function useFolder(path) {
+/**
+ * A folder was chosen or dropped: remember it. With a mix, look for the mix
+ * in it; without, read its clips (just `names`, if some files were dropped).
+ */
+function useFolder(path, names = null) {
+  chosenThisVisit = true;
   showFolder(path);
+  if (names && names.length) {
+    $('footage-label').textContent = names.length === 1 ? names[0] : `${names.length} clips`;
+  }
   save();
   if (state.audio) findFootage();
-  else $('footage-status').textContent = 'Now choose the mix: it’s looked for in this footage.';
+  else readClips(path, names);
 }
 
 function removeFolder() {
   clearInterval(footagePolling);
+  forgetClips();
   $('footage-btn').disabled = false;
   showFolder('');
   save();
   state.footage = null;
-  show($('lut-row'), false);
+  showLog();
   $('footage-status').textContent = '';
   renderChips();
   drawTimeline();
@@ -190,14 +199,14 @@ async function chooseFolder() {
  * in it. So the app looks on this Mac's drives for that folder with those
  * exact videos (sizes to the byte).
  */
-async function locateDropped(name, videos) {
+async function locateDropped(name, videos, names = null) {
   $('footage-label').textContent = name || 'Footage';
   $('footage-hint').textContent = 'Finding it on this Mac…';
   try {
     const { folder } = await (await postJSON('/api/divein/locate-folder', {
       name, files: videos.map((f) => ({ name: f.name, size: f.size })),
     })).json();
-    useFolder(folder);
+    useFolder(folder, names);
   } catch (error) {
     showFolder($('footage-folder').value);
     setError(error.message);
@@ -277,6 +286,30 @@ async function photoChosen(info, url) {
   } catch { state.photoEl = null; state.srcBase = null; }
 }
 
+/** Take the mix away: back to the footage clips on their own. */
+function removeMix() {
+  pause();
+  closeExact();
+  audioSeq += 1;
+  clearInterval(footagePolling);
+  state.audio = null;
+  state.overview = null;
+  state.detail = null;
+  state.footage = null;
+  state.starts = [];
+  state.sources = [];
+  state.framing = [];
+  state.selected = 0;
+  $('audio-label').textContent = 'Choose the mix';
+  $('audio-hint').textContent = 'to cut clips from a DJ set';
+  $('audio-drop').classList.remove('is-set');
+  $('footage-status').textContent = '';
+  updateMode();
+  startsChanged();
+  const folder = $('footage-folder').value.trim();
+  if (folder) readClips(folder);
+}
+
 /* ── dropping files anywhere ─────────────────────────────────────── */
 
 function useDroppedFile(file) {
@@ -305,7 +338,7 @@ function wireMedia() {
     if (entry && entry.isDirectory) { dropFolder(entry); return; }
     const files = [...(e.dataTransfer?.files || [])];
     if (files.length && files.every((f) => VIDEO_FILE.test(f.name))) {
-      locateDropped(null, files.slice(0, 6));
+      locateDropped(null, files.slice(0, 6), files.map((f) => f.name));
       return;
     }
     useDroppedFile(files[0]);
@@ -319,7 +352,11 @@ function wireMedia() {
     if (item) { e.preventDefault(); usePhoto(item.getAsFile()); }
   });
   $('footage-drop').addEventListener('click', chooseFolder);
-  $('footage-btn').addEventListener('click', () => findFootage());
+  $('footage-btn').addEventListener('click', () => {
+    if (state.audio) { findFootage(); return; }
+    const folder = $('footage-folder').value.trim();
+    if (folder) readClips(folder, state.clips && state.clips.folder === folder ? state.clips.names : null);
+  });
   $('footage-clear').addEventListener('click', removeFolder);
 }
 
@@ -337,6 +374,9 @@ function saveSession() {
         starts: state.starts, sources: state.sources, framing: state.framing,
         footage_zoom: state.footageZoom,
         selected: state.selected, playhead: state.playhead, view: state.view,
+        clips: state.clips && { folder: state.clips.folder, names: state.clips.names },
+        clip_framing: state.clipFraming, clip_skip: [...state.clipSkip],
+        clip_name: currentClip() && currentClip().name, clip_time: state.clipTime,
       }));
     } catch { /* private window: fine */ }
   }, 300);
@@ -346,11 +386,18 @@ function saveSession() {
 async function restoreSession() {
   let saved;
   try { saved = JSON.parse(localStorage.getItem(SESSION) || 'null'); } catch { saved = null; }
-  if (!saved || !saved.audio || !saved.audio.token) return;
+  // No mix to pick up: the clips in the footage folder, on their own.
+  const folder = $('footage-folder').value.trim();
+  const clipsInstead = () => {
+    if (chosenThisVisit || state.audio || !folder) return;
+    const same = saved && saved.clips && saved.clips.folder === folder;
+    readClips(folder, same ? saved.clips.names : null, saved || {});
+  };
+  if (!saved || !saved.audio || !saved.audio.token) { clipsInstead(); return; }
   // Ask for the mix's outline: if the app still has the file, it answers.
   const check = await fetch(`/api/divein/overview?audio=${encodeURIComponent(saved.audio.token)}`)
     .catch(() => null);
-  if (!check || !check.ok || chosenThisVisit) return;
+  if (!check || !check.ok || chosenThisVisit) { clipsInstead(); return; }
   state.starts = (saved.starts || []).filter((s) => Number.isFinite(s));
   state.sources = saved.sources || [];
   state.framing = saved.framing || [];

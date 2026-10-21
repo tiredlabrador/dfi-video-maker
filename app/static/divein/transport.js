@@ -19,6 +19,7 @@ const spare = () => (active === 0 ? $('listen-next') : $('listen'));
 
 /** Move the playhead to `t`. While playing, playing carries on from there. */
 function seek(t, { rough = false, reveal = false } = {}) {
+  if (mode() === 'clips') { seekOwnClip(t, rough); return; }
   const total = duration();
   if (!total) return;
   state.playhead = Math.max(0, Math.min(total, t));
@@ -51,6 +52,7 @@ function listenTime() {
 }
 
 async function play() {
+  if (mode() === 'clips') { playOwnClip(); return; }
   if (!state.audio || state.playing) return;
   closeExact();
   if (state.playhead >= duration() - 0.5) state.playhead = 0;
@@ -77,6 +79,7 @@ function pause() {
   $('footage').pause();
   $('footage').playbackRate = 1;
   setPlayIcon();
+  updateScrub();
   if (was) { drawTimeline(); updateViewer(); }
 }
 
@@ -248,6 +251,7 @@ function followPlayback() {
 
 /** The clip before or after the playhead. */
 function jumpClip(direction) {
+  if (mode() === 'clips') { stepClip(direction); return; }
   const order = state.starts.map((s, i) => [s, i]).sort((a, b) => a[0] - b[0]);
   const t = state.playhead;
   const hit = direction < 0
@@ -270,6 +274,10 @@ function wireRecovery() {
     if (el.error && el.error.code === 4) {
       fetch(el.getAttribute('src'), { headers: { Range: 'bytes=0-0' } }).then((r) => {
         if (r.ok) { notify('This browser can’t play this footage. Try Safari.', 'error'); return; }
+        if (mode() === 'clips') {
+          notify('That clip can’t be found any more: choose the footage again (is the drive plugged in?).', 'warn');
+          return;
+        }
         state.footage = null;
         updateViewer();
         drawTimeline();
@@ -303,7 +311,8 @@ function wireKeys() {
     if (target.matches && target.matches('input:not([type]), input[type=text], input[type=number], textarea, select')) return;
     if (target.matches && target.matches('button, input[type=checkbox], input[type=range]')
         && [' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
-    const clip = clipAtTime(state.playhead);
+    const clip = mode() === 'clips' ? -1 : clipAtTime(state.playhead);
+    const position = mode() === 'clips' ? state.clipTime : state.playhead;
     switch (e.key) {
       case ' ':
         e.preventDefault();
@@ -316,7 +325,7 @@ function wireKeys() {
         break;
       case 'ArrowLeft':
       case 'ArrowRight': {
-        if (!duration()) return;
+        if (!duration() && mode() !== 'clips') return;
         e.preventDefault();
         const step = (e.shiftKey ? 5 : 1) * (e.key === 'ArrowLeft' ? -1 : 1);
         if (clip >= 0 && !state.playing) {        // nudge the clip, and the playhead with it
@@ -328,7 +337,7 @@ function wireKeys() {
           seek(state.playhead + shift, { reveal: true });
           startsChanged();
         } else {
-          seek(state.playhead + step, { reveal: true });
+          seek(position + step, { reveal: true });
         }
         break;
       }

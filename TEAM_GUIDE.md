@@ -24,30 +24,51 @@ A spinning record of the track's cover art, with the title and artist.
 Check the artwork before rendering: bootlegs sometimes have adverts or the wrong
 album baked in as cover art. Click a track's artwork to swap in another image.
 
-## Dive In — the mix series
+## Video Processor — camera clips, and the Dive In mix series
+
+Start with the **Footage**: click the box to choose a folder of clips, or drop a
+folder (or just some clips) anywhere on the page. What happens next depends on
+whether you add a mix.
+
+### Clips on their own (no mix)
+
+Each clip is made whole, with its own sound.
+
+1. Your clips appear along the bottom. Click one to show it; drag the bar above
+   them to move through it. Space plays it with its sound.
+2. Drag the picture to frame it; scroll to zoom. **Whole** shows all of it with
+   a blurred copy filling the rest. Clips with black bars start like that, bars
+   removed.
+3. **Style** on the right: the footage look and the graphics. **Details** only
+   appear when the tape or the name is switched on.
+4. **Preview clip** renders a few seconds from where you are, with every effect
+   (the ghost only shows here and in the export). Then **Export**: untick any
+   clips you don't want.
+
+Keys: Space plays and pauses; ← → move 1 second (Shift: 5); [ and ] go to the
+previous or next clip.
+
+### Dive In — clips cut from a mix
 
 A video per clip, made from the DJ's photo or the camera footage, plus a
-1:1 JPG for SoundCloud. Pick the video's shape under the viewer: 4:5 for posts,
-9:16 for Reels.
+1:1 JPG for SoundCloud.
 
-1. **Mix**: drop it anywhere on the page.
-2. **Camera footage** (optional): click the box to choose the footage folder, or
-   drop the folder anywhere on the page. The white strip on the timeline shows
-   what was filmed.
-3. **Photo** (optional): for photo clips and the JPG. **Details**: the artist's
+1. **Mix**: drop it anywhere on the page. The footage (if chosen) is searched
+   for it; the white strip on the timeline shows what was filmed. **Remove**
+   under the mix goes back to the clips on their own.
+2. **Photo** (optional): for photo clips and the JPG. **Details**: the artist's
    name and the episode, e.g. `02.01`.
-4. **Clips**: click the timeline to move the playhead (the viewer shows that
+3. **Clips**: click the timeline to move the playhead (the viewer shows that
    moment), then **+ Clip** (or double-click) to add a clip there. Drag a clip
    to move it. Each clip uses the footage or the photo: switch it above the
-   viewer. Drag the picture to frame it; scroll to zoom. Footage can zoom out
-   until the whole picture shows, with a blurred copy filling the space.
-5. **Style** on the right: the footage look, and the graphics on every clip (switch the logo, tape, name and rings on or off).
-6. **Preview clip** to check one with sound, then **Export**.
+   viewer. Drag the picture to frame it; scroll to zoom.
+4. **Style** on the right, then **Preview clip** and **Export**, as above.
 
 Keys: Space plays and pauses; ← → nudge the clip (Shift: 5 seconds); A adds a
 clip; Delete removes it; [ and ] jump between clips.
 
-The page remembers where you were, even after a restart. If a name uses a letter
+Pick the video's shape under the viewer: 4:5 for posts, 9:16 for Reels. The
+page remembers where you were, even after a restart. If a name uses a letter
 the brand font doesn't have (Ł, Č, Ж and the like), the page warns you: it won't
 appear in the video.
 

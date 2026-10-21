@@ -21,7 +21,9 @@ import tempfile
 import threading
 import time
 import traceback
+import unicodedata
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import numpy as np
@@ -30,7 +32,7 @@ import generate_video as gv
 from app.divein.audio import analyse, decode_excerpt
 from app.divein.compose import Scene, font_path, load_photo, missing_glyphs
 from app.divein.config import DEFAULTS, ConfigError, for_aspect, merge_config
-from app.divein.footage import FootageError, find_mix, list_videos, tidy_cache
+from app.divein.footage import FootageError, _probe, find_mix, list_videos, tidy_cache
 from app.divein.render import render_still, render_video, write_wav
 from app.divein import folders, footage_clip, transitions
 from app.divein.footage_look import OPTIONS as LOOK_OPTIONS, FootageLook, Graphics
@@ -38,6 +40,8 @@ from app.divein.footage_look import OPTIONS as LOOK_OPTIONS, FootageLook, Graphi
 MAX_UPLOAD_BYTES = 3 * 1024 * 1024 * 1024        # 3GB: any mix, any format
 CHUNK = 1024 * 1024
 UPLOADS_BYTES = 6 * 1024 ** 3                    # mixes and photos kept: a dozen or so mixes
+LONG_CLIP = 600.0          # seconds: a clip longer than this has its beats found...
+LONG_CLIP_RATE = 11025     # ...from its sound at this rate, so an hour-long one fits in memory
 
 
 def tidy_uploads(folder: str, max_bytes: int = UPLOADS_BYTES) -> None:
@@ -152,6 +156,11 @@ class DiveInService:
         self._sync: dict[str, list[dict]] = {}           # export job -> each clip's measured sync
         self.footage_cache = footage_cache or os.path.join(self.root, "footage-audio")
         self._footage_latest: dict[str, object] = {}     # mix token -> newest search
+        # Clips read from a folder, with no mix: token -> (their paths, what was found out).
+        self._clips: dict[str, tuple[list[str], list[dict]]] = {}
+        self._clip_jobs: set[str] = set()
+        self._clip_exports: set[str] = set()            # their files zip up as "Clips.zip"
+        self._thumbs = _LRU(200)
         # DJI's D-Log M to Rec.709 file. Kept off GitHub (the repo is public and
         # the file is DJI's), so each Mac has its own copy.
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -190,6 +199,8 @@ class DiveInService:
             if method == "GET" and path == "/api/divein/transitions":
                 token = parse_qs(urlparse(h.path).query).get("audio", [""])[0]
                 return h._json(200, self._find_transitions(token))
+            if method == "GET" and path == "/api/divein/clips/thumb":
+                return self._clip_thumb(h)
             if method == "GET" and path == "/api/divein/footage/video":
                 return self._footage_video(h)
             if method == "GET" and path.startswith("/api/divein/jobs/"):
@@ -214,6 +225,8 @@ class DiveInService:
                 return h._json(200, {"folder": folders.choose_folder(start)})
             if method == "POST" and path == "/api/divein/locate-folder":
                 return self._locate_folder(h)
+            if method == "POST" and path == "/api/divein/clips":
+                return h._json(202, self._job_payload(self._read_clips(self._read_json(h))))
             if method == "POST" and path == "/api/divein/footage":
                 return h._json(202, self._job_payload(self._find_footage(self._read_json(h))))
             return h._error(404, "Not found.")
@@ -731,7 +744,7 @@ class DiveInService:
         def number(key, default, low, high):
             try:
                 value = float(crop.get(key, default))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 value = default
             return min(max(value if math.isfinite(value) else default, low), high)
         return {"cx": number("cx", 0.5, 0, 1), "cy": number("cy", 0.5, 0, 1),
@@ -750,13 +763,17 @@ class DiveInService:
         chosen = d.get("footage_look")
         try:
             value = float((chosen or {}).get("brightness", 0)) if isinstance(chosen, dict) else 0.0
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             value = 0.0
         value = value if math.isfinite(value) else 0.0
         return 1.0 + min(max(value, -100.0), 100.0) / 100.0
 
-    def _look_maker(self, d, cfg, mix, start, seconds, fps):
-        """Makes the look and graphics for a clip's frames, or None if every part is off."""
+    def _look_maker(self, d, cfg, mix, start, seconds, fps, own=False):
+        """
+        Makes the look and graphics for a clip's frames, or None if every part
+        is off. `mix` is the sound the ghost and rings follow (None: a clip
+        with no sound, so they stay still).
+        """
         options = self._footage_look(d)
         rings = cfg["glyph"]["mode"] == "rings"
         graphics = rings or any(cfg[p]["enabled"] for p in ("logo", "tape", "name"))
@@ -764,11 +781,18 @@ class DiveInService:
             return None
         episode = str(d.get("episode", "")).strip() or "00.00"
         analysis = None
-        if rings or (options["ghost"] and cfg["twitch"]["enabled"]):
+        if mix is not None and (rings or (options["ghost"] and cfg["twitch"]["enabled"])):
             # The rings move with the music, and the ghost jumps on the hits,
             # found exactly as for the photo clips.
             sr = cfg["audio"]["sample_rate"]
-            analysis = analyse(decode_excerpt(mix, start, seconds, sr), sr, fps, cfg, episode)
+            if own and seconds > LONG_CLIP:
+                sr = LONG_CLIP_RATE                       # a long clip's sound, kept small in memory
+            try:
+                analysis = analyse(decode_excerpt(mix, start, seconds, sr), sr, fps, cfg, episode)
+            except ValueError:
+                if not own:
+                    raise
+                analysis = None          # its sound stops before this bit: the ghost holds still
         scene = Scene(cfg, None, str(d.get("artist", "")), episode) if graphics else None
 
         def make(w, h):
@@ -800,8 +824,10 @@ class DiveInService:
                 "in_sync": checked and abs(off_by) < 1 / fps}
 
     def _start(self, d: dict, preview: bool):
+        if not d.get("audio") and d.get("clips"):
+            return self._start_clips(d, preview)
         if not d.get("audio"):
-            raise BadRequest("Choose the mix's audio file first.")
+            raise BadRequest("Choose the camera footage, or the mix's audio file, first.")
         cfg = self._config(d)
         starts = self._starts(d)
         self._resolve(d.get("audio"), "audio file")
@@ -920,6 +946,165 @@ class DiveInService:
         self._footage_jobs.add(job.id)
         return job
 
+    # ── clips on their own, with no mix ──────────────────────────────────
+    def _read_clips(self, d: dict):
+        """
+        Start reading the videos in a folder on this Mac (or just the ones
+        named): their length, size, whether they have sound, and where the
+        picture sits if it has black bars.
+        """
+        videos = list_videos(str(d.get("folder", "")))   # fail now, not mid-job
+        names = d.get("names")
+        if isinstance(names, list) and names:
+            # The Mac may spell "é" as e plus an accent, the browser as one letter.
+            wanted = {unicodedata.normalize("NFC", str(n)) for n in names}
+            videos = [v for v in videos
+                      if unicodedata.normalize("NFC", os.path.basename(v)) in wanted]
+            if not videos:
+                raise BadRequest("Those videos aren't in that folder any more.")
+
+        def one(video):
+            """What's found out about one clip, or None if it can't be read."""
+            try:
+                probe = _probe(video)
+                w, h = footage_clip._picture_size(video)
+                seconds = footage_clip.clip_length(video)
+                footage_clip.frame_rate(video)           # some phone clips' can't be read
+            except (FootageError, ValueError):
+                return None
+            box = footage_clip.picture_box(video)
+            return {"name": os.path.basename(video), "duration": round(seconds, 3),
+                    "width": w, "height": h, "box": list(box) if box else None,
+                    "sound": probe["sound"], "log": probe["log"]}
+
+        def work(progress):
+            kept, listed, skipped = [], [], []
+            progress(0.0, f"Reading {len(videos)} clip{'s' if len(videos) != 1 else ''}")
+            # A few at once: on a cloud drive, most of the time is spent waiting.
+            with ThreadPoolExecutor(3) as pool:
+                for n, (video, found) in enumerate(zip(videos, pool.map(one, videos))):
+                    progress((n + 1) / len(videos), f"Read {n + 1} of {len(videos)}")
+                    if found is None:
+                        skipped.append(os.path.basename(video))
+                    else:
+                        kept.append(video)
+                        listed.append(found)
+            if not kept:
+                raise FootageError("None of those videos could be read. Are they damaged?")
+            token = hashlib.sha1(json.dumps(kept).encode()).hexdigest()[:16]
+            self._clips[token] = (kept, listed)
+            progress(1.0, "Finished")
+            return {"token": token, "list": listed, "skipped": skipped}
+        job = self.jobs.submit("divein", work, label="Reading the clips")
+        self._files[job.id] = []
+        self._clip_jobs.add(job.id)
+        return job
+
+    def _start_clips(self, d: dict, preview: bool):
+        """Preview or export clips on their own: each whole (or a bit, to preview), with its own sound."""
+        token = str(d.get("clips"))
+        if token not in self._clips:
+            raise BadRequest("Read the clips again: the app has restarted since they were read.")
+        videos, listed = self._clips[token]
+        cfg = self._config(d)
+
+        def pick(value, fallback):
+            try:
+                n = int(value)
+            except (TypeError, ValueError, OverflowError):
+                return fallback
+            return n if 0 <= n < len(videos) else fallback
+        if preview:
+            chosen = [pick(d.get("preview_index"), 0)]
+        elif isinstance(d.get("include"), list):
+            chosen = sorted({n for n in (pick(v, None) for v in d["include"]) if n is not None})
+            if not chosen:
+                raise BadRequest("Choose at least one clip to export.")
+        else:
+            chosen = list(range(len(videos)))
+        try:
+            preview_from = float(d.get("preview_from") or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            preview_from = 0.0
+        preview_from = preview_from if math.isfinite(preview_from) else 0.0
+        files: list = []
+
+        def work(progress):
+            folder = tempfile.mkdtemp(dir=self.outputs)
+            used: set[str] = set()
+            for n, i in enumerate(chosen):
+                clip, video = listed[i], videos[i]
+                base = os.path.splitext(clip["name"])[0]
+                if preview:
+                    seconds = min(cfg["export"]["preview_seconds"], clip["duration"])
+                    start = min(max(preview_from, 0.0), clip["duration"] - seconds)
+                    name = f"{base} - preview.mp4"
+                else:
+                    seconds, start = clip["duration"], 0.0
+                    name, k = f"{base}.mp4", 2
+                    # a.mp4 and a.mov both make "a"; and on a Mac, A and a are one file.
+                    while self._same_name(name) in used:
+                        name, k = f"{base} ({k}).mp4", k + 1
+                used.add(self._same_name(name))
+                out = os.path.join(folder, name)
+                self._own_clip(d, cfg, i, video, clip, start, seconds, out,
+                               width=cfg["export"]["preview_width"] if preview else None,
+                               progress=lambda f, m="", n=n: progress(
+                                   (n + f) / len(chosen),
+                                   f"Clip {n + 1} of {len(chosen)}: {m}" if len(chosen) > 1 else m))
+                files.append(out)
+            progress(1.0, "Finished")
+            return files
+
+        job = self.jobs.submit("divein", work, label="Clip preview" if preview else "Clips export")
+        self._files[job.id] = files
+        self._clip_exports.add(job.id)
+        return job
+
+    def _clip_thumb(self, h):
+        """A small picture of a clip, from a moment in, without its black bars."""
+        query = parse_qs(urlparse(h.path).query)
+        token = query.get("clips", [""])[0]
+        videos, listed = self._clips.get(token, ([], []))
+        try:
+            i = int(query.get("video", [""])[0])
+            if i < 0:
+                raise IndexError
+            video, clip = videos[i], listed[i]
+        except (ValueError, IndexError):
+            return h._error(404, "No such clip. Choose the footage again.")
+
+        def make():
+            at = min(1.0, clip["duration"] / 2)
+            crop = "crop={2}:{3}:{0}:{1},".format(*clip["box"]) if clip["box"] else ""
+            result = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{at:.3f}", "-i", video,
+                                     "-frames:v", "1", "-vf",
+                                     f"{crop}scale=-2:180:force_original_aspect_ratio=decrease,"
+                                     "scale='min(iw,320)':-2",
+                                     "-q:v", "4", "-f", "image2", "-c:v", "mjpeg", "pipe:1"],
+                                    capture_output=True)
+            return result.stdout if result.returncode == 0 and result.stdout else None
+        body = self._thumbs.get_or((token, i), make)
+        if body is None:
+            return h._error(404, "That clip's picture couldn't be read. Is the drive plugged in?")
+        return h._send(200, body, "image/jpeg")
+
+    @staticmethod
+    def _same_name(name: str) -> str:
+        """A file name as the Mac's disk compares it: capitals and accent spellings alike."""
+        return unicodedata.normalize("NFC", name).casefold()
+
+    def _own_clip(self, d, cfg, i, video, clip, start, seconds, out, width=None, progress=None):
+        """One clip (or a stretch of it), with the look and its own sound."""
+        lut = self.lut_path if clip["log"] and d.get("lut", True) \
+            and os.path.isfile(self.lut_path) else None
+        fps = footage_clip.frame_rate(video)
+        look = self._look_maker(d, cfg, video if clip["sound"] else None, start, seconds, fps,
+                                own=True)
+        footage_clip.render(video, start, None, 0.0, 1.0, seconds, out, cfg, fps, lut=lut,
+                            width=width, progress=progress, look=look, box=clip["box"],
+                            gain=self._brightness(d), **self._footage_crop(d, i))
+
     def _locate_folder(self, h):
         """Where a folder dropped on the page lives: the browser only gives its name and contents."""
         d = self._read_json(h)
@@ -938,11 +1123,14 @@ class DiveInService:
         if h.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
             return h._error(403, "Only Dive In itself can show the footage.")
         query = parse_qs(urlparse(h.path).query)
-        videos = self._footage.get(query.get("audio", [""])[0], ([], []))[0]
+        if query.get("clips"):
+            videos = self._clips.get(query["clips"][0], ([], []))[0]
+        else:
+            videos = self._footage.get(query.get("audio", [""])[0], ([], []))[0]
         try:
             path = videos[int(query.get("video", [""])[0])]
         except (ValueError, IndexError):
-            return h._error(404, "No such video. Try Find the mix again.")
+            return h._error(404, "No such video. Choose the footage again.")
         if int(query["video"][0]) < 0 or not os.path.isfile(path):
             return h._error(404, "No such video. Is the drive plugged in?")
         return h._send_file(path, "video/mp4", os.path.basename(path))
@@ -951,6 +1139,8 @@ class DiveInService:
         data = job.as_dict()
         if job.id in self._footage_jobs and job.status == "done":
             data["footage"] = job.result
+        if job.id in self._clip_jobs and job.status == "done":
+            data["clips"] = job.result
         if job.id in self._sync and job.status in ("done", "error"):
             data["sync"] = self._sync[job.id]
         files = self._files.get(job.id, [])
@@ -986,6 +1176,8 @@ class DiveInService:
                 os.replace(partial, zpath)
         first = os.path.basename(self._files[job.id][0])
         name = re.sub(r"( - \d+)?\.(mp4|jpg)$", "", first).replace(" - square", "") + ".zip"
+        if job.id in self._clip_exports:
+            name = "Clips.zip"
         return h._send_file(zpath, "application/zip", name, "attachment")
 
     def _job_route(self, h, rest: str):

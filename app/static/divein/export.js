@@ -33,6 +33,8 @@ function footageMissing() {
 
 /** What will be made: one line per clip, and anything that would stop it. */
 function renderExportList() {
+  if (mode() === 'clips') { renderClipsExportList(); return; }
+  show($('export-square-row'), true);
   const list = $('export-list');
   list.innerHTML = '';
   const accent = ACCENTS[state.colour] || ACCENTS.yellow;
@@ -52,7 +54,7 @@ function renderExportList() {
       : 'Choose the mix first.';
   } else if (footageMissing() && state.starts.some((_, i) => state.sources[i] !== 'photo')) {
     blocked = 'The footage isn’t loaded (is the drive plugged in?). Press Look again '
-      + 'under Camera footage, or Remove the footage to make photo clips.';
+      + 'under Footage, or Remove the footage to make photo clips.';
   }
   const square = $('export-square');
   square.disabled = !state.photo;
@@ -101,11 +103,12 @@ async function runJob(kind, body, onProgress, onDone) {
 
 /** Render the clip under the playhead, small and short, with every effect. */
 function previewClip() {
+  if (mode() === 'clips') { previewOwnClip(); return; }
   const clip = clipAtTime(state.playhead) >= 0 ? clipAtTime(state.playhead) : state.selected;
   if (!state.audio) { setError('Choose the mix first.'); return; }
   if (!state.starts.length) { setError('Add a clip first: double-click the timeline, or press “+ Clip”.'); return; }
   if (footageMissing() && state.sources[clip] !== 'photo') {
-    setError('The footage isn’t loaded (is the drive plugged in?). Press Look again under Camera footage.');
+    setError('The footage isn’t loaded (is the drive plugged in?). Press Look again under Footage.');
     return;
   }
   if (clipSource(clip) === 'photo' && !state.photo) {
@@ -126,14 +129,32 @@ function previewClip() {
     });
 }
 
+/** Render a few seconds of the clip on show, from the playhead, small, with every effect. */
+function previewOwnClip() {
+  if (!currentClip()) { setError('Choose the footage first.'); return; }
+  pause();
+  const button = $('preview-btn');
+  const label = button.textContent;
+  runJob('preview', clipsDesign({ preview_index: state.selected, preview_from: state.clipTime }),
+    (f) => { button.textContent = `Rendering ${Math.round(f * 100)}%`; },
+    (job, error) => {
+      button.textContent = label;
+      if (error) { setError(error); return; }
+      if (job.files && job.files[0]) playExact(job.files[0].url);
+    });
+}
+
 function startExport() {
   if (state.busy) return;
+  const own = mode() === 'clips';
+  if (own && !chosenClips().length) return;
   show($('files'), false);
   show($('export-progress'), true);
   show($('progress-fill').parentElement, true);
   $('progress-fill').style.width = '0%';
   $('progress-text').textContent = 'Starting…';
-  runJob('export', design({ square: Boolean(state.photo) && state.squareWanted }),
+  runJob('export', own ? clipsDesign({ include: chosenClips() })
+    : design({ square: Boolean(state.photo) && state.squareWanted }),
     (f, message) => {
       $('progress-fill').style.width = `${Math.round(f * 100)}%`;
       $('progress-text').textContent = message;
@@ -239,7 +260,11 @@ function showFiles(job) {
   const old = $('zip-link');
   const zip = old.cloneNode(true);                  // drops the last export's click check
   old.replaceWith(zip);
-  if (job.zip_url) { zip.href = job.zip_url; zip.download = 'Dive In.zip'; guardDownload(zip, job.id); }
+  if (job.zip_url) {
+    zip.href = job.zip_url;
+    zip.download = mode() === 'clips' ? 'Clips.zip' : 'Dive In.zip';
+    guardDownload(zip, job.id);
+  }
   show(zip, Boolean(job.zip_url));
   show($('files'), true);
 }

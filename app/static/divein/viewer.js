@@ -44,6 +44,7 @@ function footageAt(t) {
 
 /** What the viewer should show for the playhead: {t, clip, source, at}. */
 function viewerTarget() {
+  if (mode() === 'clips') return clipsTarget();
   const t = state.playhead;
   const clip = clipAtTime(t);
   const at = footageAt(t);
@@ -84,10 +85,17 @@ function updateViewer(rough = false) {
 
 /** The bar above the viewer: the clip under the playhead and what it's made from. */
 function updateHead() {
+  if (mode() === 'clips') {
+    const c = currentClip();
+    setText('clip-title', c ? c.name.replace(/\.(mp4|mov|m4v)$/i, '') : '');
+    setText('clip-range', `${state.selected + 1} of ${state.clips.list.length}`);
+    for (const id of ['source-seg', 'delete-clip', 'add-here']) show($(id), false);
+    return;
+  }
   const clip = state.audio ? clipAtTime(state.playhead) : -1;
   const len = clipLength();
   if (!state.audio) {
-    setText('clip-title', 'No mix yet');
+    setText('clip-title', 'No footage yet');
     setText('clip-range', '');
   } else if (clip >= 0) {
     const s = state.starts[clip];
@@ -116,6 +124,12 @@ function setText(id, text) {
 }
 
 function updateTime() {
+  if (mode() === 'clips') {
+    const c = currentClip();
+    setText('time-now', timecode(state.clipTime, true));
+    setText('time-total', timecode(c ? c.duration : 0));
+    return;
+  }
   setText('time-now', timecode(state.playhead, true));
   setText('time-total', timecode(duration()));
 }
@@ -123,9 +137,13 @@ function updateTime() {
 /** When there's nothing to show, say why and what to do, rather than look broken. */
 function explainEmpty(v) {
   show($('stage-empty'), true);
-  let title = 'Start with the mix';
-  let text = 'Choose it on the left, or drop it anywhere on this page.';
-  if (state.audio && state.format === 'square') {
+  let title = 'Start with your footage';
+  let text = 'Drop clips or a folder anywhere on this page, or choose them on the left. '
+    + 'Add a mix too to cut clips from a DJ set.';
+  if (mode() === 'clips') {
+    title = 'That clip can’t be shown';
+    text = 'Is the drive still plugged in? Choose the footage again.';
+  } else if (state.audio && state.format === 'square') {
     title = 'The 1:1 JPG is made from the photo';
     text = 'Choose a photo on the left.';
   } else if (state.audio && !state.footage && !state.photo) {
@@ -157,7 +175,7 @@ function updateFrameTools(v) {
   $('frame-reset').textContent = footage ? 'Fill' : 'Reset';
   $('frame-reset').title = footage ? 'Fill the frame, centred' : 'Back to the whole photo, centred';
   if (footage) {
-    zoom.min = String(footageMinZoom());
+    zoom.min = String(footageMinZoom(v.clip));
     zoom.max = String(MAX_FOOTAGE_ZOOM);
     zoom.value = String(framingOf(v.clip).zoom);
   } else if (photo) {
@@ -176,7 +194,7 @@ function showFootage(v, rough = false) {
   if (at) { applyFraming(v.clip); applyLook(); } else clearInterval(grainTimer);
   updateGrade(at);
   if (!at) { el.pause(); return; }
-  const src = `/api/divein/footage/video?audio=${encodeURIComponent(state.audio.token)}&video=${at.video}`;
+  const src = footageSrc(at);
   if (el.getAttribute('src') !== src) el.src = src;
   if (state.playing) return;                    // playing keeps it in step itself
   el.pause();
@@ -193,63 +211,79 @@ const MAX_FOOTAGE_ZOOM = 2;
  * zoom (1 fills the frame), the same for every clip.
  */
 function framingOf(i) {
+  if (mode() === 'clips') return ownFraming(i);
   const f = state.framing[i];
   return { cx: f ? f.cx : 0.5, cy: f ? f.cy : 0.5, zoom: state.footageZoom };
 }
 
-/** How far out the footage zooms: the whole picture just fits across the frame. */
-function footageMinZoom() {
+/**
+ * The part of the video that's the picture: all of it, or (clips with black
+ * bars) the part inside them. {x, y, w, h} in the video's pixels, plus its size.
+ */
+function pictureOf(i = state.framedClip) {
   const el = $('footage');
-  if (!el.videoWidth) return 1;
+  const vw = el.videoWidth, vh = el.videoHeight;
+  if (!vw || !vh) return null;
+  const b = boxOf(i ?? -1);
+  if (b && b[0] + b[2] <= vw && b[1] + b[3] <= vh) return { x: b[0], y: b[1], w: b[2], h: b[3], vw, vh };
+  return { x: 0, y: 0, w: vw, h: vh, vw, vh };
+}
+
+/** How far out the footage zooms: the whole picture just fits across the frame. */
+function footageMinZoom(i = state.framedClip) {
+  const p = pictureOf(i);
+  if (!p) return 1;
   const [W, H] = canvasSize();
-  const a = W / el.videoWidth, b = H / el.videoHeight;
+  const a = W / p.w, b = H / p.h;
   return Math.min(a, b) / Math.max(a, b);
 }
 
 /**
  * Where the picture goes, by the export's own sums (footage_clip.layout), as
- * fractions: source = the part of the picture used, dest = where in the frame.
+ * fractions: source = the part of the video used, dest = where in the frame.
  * Zoomed out, the picture is smaller than the frame: a blurred copy fills the rest.
  */
-function footageLayout(f) {
-  const el = $('footage');
-  const iw = el.videoWidth, ih = el.videoHeight;
-  if (!iw || !ih) return null;
+function footageLayout(f, i = state.framedClip) {
+  const p = pictureOf(i);
+  if (!p) return null;
+  const iw = p.w, ih = p.h;
   const [W, H] = canvasSize();
   const cover = Math.max(W / iw, H / ih);
-  const s = cover * Math.min(Math.max(f.zoom, footageMinZoom()), MAX_FOOTAGE_ZOOM);
+  const s = cover * Math.min(Math.max(f.zoom, footageMinZoom(i)), MAX_FOOTAGE_ZOOM);
   const dw = Math.min(W, iw * s), dh = Math.min(H, ih * s);
   const sw = Math.min(iw, dw / s), sh = Math.min(ih, dh / s);
   return {
-    source: [(iw - sw) * f.cx / iw, (ih - sh) * f.cy / ih, sw / iw, sh / ih],
+    source: [(p.x + (iw - sw) * f.cx) / p.vw, (p.y + (ih - sh) * f.cy) / p.vh, sw / p.vw, sh / p.vh],
     dest: [(W - dw) / 2 / W, (H - dh) / 2 / H, dw / W, dh / H],
     backdrop: dw < W - 1 || dh < H - 1,
   };
 }
 
 /**
- * Show a clip's framing on the plain video, exactly as the export crops it.
- * Zoomed in: object-position slides the window along the picture and a
- * zoom scales about the same point. Zoomed out: the picture is placed in
- * its smaller box, over the blurred copy.
+ * Show a clip's framing on the plain video, exactly as the export crops it:
+ * the video is sized and placed so the part used lands on its place in the
+ * frame, and everything else is clipped away. Zoomed out, the picture sits
+ * in its smaller box over the blurred copy.
  */
 function applyFraming(i) {
+  state.framedClip = i;
   const f = framingOf(i);
   const el = $('footage');
-  const box = f.zoom < 1 ? footageLayout(f) : null;
+  const box = footageLayout(f, i);
+  const [sx, sy, sw, sh] = box ? box.source : [0, 0, 1, 1];
+  const [dx, dy, dw, dh] = box ? box.dest : [0, 0, 1, 1];
+  const w = dw / sw, h = dh / sh;                    // the whole video's size, in frames
+  Object.assign(el.style, {
+    left: `${(dx - sx * w) * 100}%`, top: `${(dy - sy * h) * 100}%`,
+    width: `${w * 100}%`, height: `${h * 100}%`, objectFit: 'fill', transform: '',
+    clipPath: box ? `inset(${sy * 100}% ${(1 - sx - sw) * 100}% ${(1 - sy - sh) * 100}% ${sx * 100}%)` : '',
+  });
+  Object.assign($('graded').style, { left: `${dx * 100}%`, top: `${dy * 100}%`,
+                                     width: `${dw * 100}%`, height: `${dh * 100}%` });
   const out = Boolean(box && box.backdrop);
-  for (const node of [el, $('graded')]) {
-    const [x, y, w, h] = out ? box.dest : [0, 0, 1, 1];
-    Object.assign(node.style, { left: `${x * 100}%`, top: `${y * 100}%`,
-                                width: `${w * 100}%`, height: `${h * 100}%` });
-  }
-  el.style.objectPosition = out ? `${f.cx * 100}% ${f.cy * 100}%` : `${f.cx * 100}% 50%`;
-  el.style.transformOrigin = `${f.cx * 100}% ${f.cy * 100}%`;
-  el.style.transform = f.zoom > 1 ? `scale(${f.zoom})` : '';
   copyBehind.on = out;
   show($('footage-backdrop'), out);
   copyBehind.drawn = '';
-  state.framedClip = i;
   grade.drawn = '';                              // the corrected picture redraws too
 }
 
@@ -305,9 +339,12 @@ function setFraming(i, change) {
   const f = { ...framingOf(i), ...change };
   f.cx = Math.min(1, Math.max(0, f.cx));
   f.cy = Math.min(1, Math.max(0, f.cy));
-  f.zoom = Math.min(MAX_FOOTAGE_ZOOM, Math.max(footageMinZoom(), f.zoom));
-  state.framing[i] = { cx: f.cx, cy: f.cy };
-  state.footageZoom = f.zoom;
+  f.zoom = Math.min(MAX_FOOTAGE_ZOOM, Math.max(footageMinZoom(i), f.zoom));
+  if (mode() === 'clips') setOwnFraming(i, f);
+  else {
+    state.framing[i] = { cx: f.cx, cy: f.cy };
+    state.footageZoom = f.zoom;
+  }
   applyFraming(i);
   $('frame-zoom').value = String(f.zoom);
   saveSession();
@@ -333,10 +370,11 @@ function wireFraming() {
   });
   box.addEventListener('pointermove', (e) => {
     if (!drag) return;
-    const el = $('footage'), w = box.clientWidth, h = box.clientHeight;
+    const p = pictureOf(drag.clip), w = box.clientWidth, h = box.clientHeight;
+    if (!p) return;
     // How far the picture can travel each way at this zoom, in screen pixels.
-    const roomX = h * (el.videoWidth / el.videoHeight) * drag.start.zoom - w;
-    const roomY = h * drag.start.zoom - h;
+    const s = Math.max(w / p.w, h / p.h) * Math.max(drag.start.zoom, footageMinZoom(drag.clip));
+    const roomX = p.w * s - w, roomY = p.h * s - h;
     setFraming(drag.clip, {
       cx: roomX > 0 ? drag.start.cx - (e.clientX - drag.x) / roomX : drag.start.cx,
       cy: roomY > 0 ? drag.start.cy - (e.clientY - drag.y) / roomY : drag.start.cy,
@@ -360,7 +398,7 @@ function wireFraming() {
   });
   $('frame-whole').addEventListener('click', () => {
     const v = state.viewing;
-    if (v && v.at && v.clip >= 0) setFraming(v.clip, { cx: 0.5, cy: 0.5, zoom: footageMinZoom() });
+    if (v && v.at && v.clip >= 0) setFraming(v.clip, { cx: 0.5, cy: 0.5, zoom: footageMinZoom(v.clip) });
   });
   $('frame-reset').addEventListener('click', () => {
     const v = state.viewing;

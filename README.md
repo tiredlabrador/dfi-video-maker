@@ -4,9 +4,10 @@ Makes Instagram videos for DFI (Don't Fall In), on your own Mac:
 
 - **The Dig** — a track's cover art spinning like a vinyl record, with the DFI
   logo, title and artist, over a 25-second clip. One track or a whole batch.
-- **Dive In** — the mix series: a treated photo of the DJ, hazard tape with the
-  episode number, and a ring coil that moves with the music. A 4:5 video per
-  clip plus a 1:1 JPG for SoundCloud.
+- **Video Processor** — camera clips with the DFI look and graphics, each made
+  whole with its own sound. Add a mix and it becomes **Dive In**, the mix
+  series: clips cut from the mix, from the camera footage or a treated photo of
+  the DJ, plus a 1:1 JPG for SoundCloud.
 
 Both are 1080×1350, H.264, AAC stereo. Start the app with `./run`; it opens in
 your browser and pulls the latest version from GitHub each time.
@@ -17,7 +18,7 @@ your browser and pulls the latest version from GitHub each time.
   notebook (`DFI_batch_render.ipynb`), which downloads it from this repo at run
   time — so both always produce the same videos.
 - **`app/`** — the local web app: the server and The Dig's page.
-- **`app/divein/`** — Dive In. Every number lives in `app/divein/config.py` and
+- **`app/divein/`** — the Video Processor (and Dive In). Every number lives in `app/divein/config.py` and
   can be overridden from the Tuning box on the page.
 - **`assets/`** — the logo overlays, fallback artwork and the hole motif. The
   licensed font (`SquidBoyV4-Regular.otf`) goes in `assets/fonts` and is never
