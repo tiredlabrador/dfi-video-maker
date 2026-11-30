@@ -180,6 +180,16 @@ def _layout(moov: bytes):
     return config, timescale, skip, offsets, per_chunk, sizes
 
 
+def _true_length(moov: bytes) -> int:
+    """How many samples the index says the sound lasts: the last frame is often part padding."""
+    _, mdia = _sound_track(moov)
+    minf = _children(moov, *mdia[b"minf"])
+    stbl = _children(moov, *minf[b"stbl"])
+    pos, n = _table(moov, stbl[b"stts"])
+    runs = np.frombuffer(moov, dtype=">u4", count=2 * n, offset=pos).reshape(n, 2).astype(np.int64)
+    return int((runs[:, 0] * runs[:, 1]).sum())
+
+
 def _adts_header(config: bytes, length: int) -> bytes:
     bits = int.from_bytes(config[:2], "big")
     kind, rate, channels = bits >> 11, (bits >> 7) & 0xF, (bits >> 3) & 0xF
@@ -197,6 +207,11 @@ def read_sound(path: str, sample_rate: int) -> np.ndarray | None:
         with open(path, "rb") as f:
             moov = _find_moov(f, os.path.getsize(path))
             config, timescale, skip, offsets, per_chunk, sizes = _layout(moov)
+            length = _true_length(moov)
+            rate = RATES[(int.from_bytes(config[:2], "big") >> 7) & 0xF]
+            if len(sizes) * FRAME - length * rate / timescale > FRAME * 0.9:
+                # Nearly a whole frame of padding would hide a lost scrap (see the end).
+                raise _Unreadable("too much padding to check the length")
             _adts_header(config, 0)                          # can a bare stream carry it?
             ends = np.cumsum(per_chunk)
             total = np.concatenate([[0], np.cumsum(sizes)])
@@ -220,8 +235,9 @@ def read_sound(path: str, sample_rate: int) -> np.ndarray | None:
             first += count
     except (_Unreadable, OSError, struct.error, KeyError, IndexError, ValueError):
         return None
-    # The edit list trims the encoder's warm-up from the start, as a full read does.
-    trim = f"atrim=start={skip / timescale:.6f}," if skip else ""
+    # As a full read does: the edit list trims the encoder's warm-up from the
+    # start, and the padding that fills out the last frame isn't sound either.
+    trim = f"atrim=start={skip / timescale:.6f}:end={length / timescale:.6f},"
     result = subprocess.run(["ffmpeg", "-v", "error", "-f", "aac", "-i", "pipe:0",
                              "-af", f"{trim}aresample={sample_rate}", "-ac", "1",
                              "-f", "f32le", "pipe:1"], input=bytes(stream), capture_output=True)
@@ -230,6 +246,5 @@ def read_sound(path: str, sample_rate: int) -> np.ndarray | None:
     sound = np.frombuffer(result.stdout, dtype=np.float32)
     # A damaged scrap is dropped without a word, shifting all that follows. So
     # the sound must be exactly as long as the index promises, or it's not used.
-    rate = RATES[(int.from_bytes(config[:2], "big") >> 7) & 0xF]
-    expected = (len(sizes) * FRAME - skip * rate / timescale) * sample_rate / rate
+    expected = (length - skip) / timescale * sample_rate
     return sound if abs(sound.size - expected) <= 2 else None
