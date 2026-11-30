@@ -15,6 +15,45 @@ import io
 import generate_video as gv
 
 
+# Beatport's grey headphones, embedded in files that have no artwork, shrunk to
+# 12x12 shades of grey. A cover this close to it is no cover at all.
+BEATPORT_BLANK = [
+    53, 53, 52, 53, 53, 53, 53, 53, 52, 53, 53, 52,
+    58, 59, 58, 58, 58, 58, 59, 58, 58, 58, 58, 58,
+    65, 67, 65, 64, 64, 65, 68, 64, 64, 64, 64, 64,
+    73, 77, 74, 78, 115, 129, 129, 117, 78, 72, 71, 71,
+    80, 86, 82, 134, 101, 79, 83, 100, 134, 82, 80, 77,
+    86, 135, 121, 125, 87, 88, 89, 89, 124, 121, 135, 86,
+    86, 141, 123, 115, 88, 88, 89, 89, 113, 123, 141, 86,
+    79, 124, 114, 124, 80, 80, 84, 80, 122, 114, 123, 77,
+    72, 92, 96, 109, 74, 72, 77, 74, 109, 95, 88, 71,
+    64, 67, 64, 64, 64, 64, 67, 64, 64, 64, 64, 64,
+    57, 58, 57, 57, 57, 57, 58, 57, 57, 57, 57, 57,
+    52, 52, 52, 52, 52, 52, 52, 52, 52, 52, 52, 52,
+]
+
+
+def is_blank_cover(art) -> bool:
+    """Whether a track's embedded cover is just the shop's "no artwork" picture."""
+    from PIL import Image
+    small = art.convert("RGB").resize((12, 12), Image.BOX)
+    grey = small.convert("L").tobytes()
+    colour = max(max(abs(r - g), abs(g - b)) for r, g, b in
+                 zip(*(band.tobytes() for band in small.split())))
+    off = sum(abs(a - b) for a, b in zip(grey, BEATPORT_BLANK)) / len(BEATPORT_BLANK)
+    return colour <= 10 and off <= 6
+
+
+def is_image(content: bytes) -> bool:
+    """Whether this is a picture the engine can open (checked when chosen, not at render)."""
+    from PIL import Image
+    try:
+        Image.open(io.BytesIO(content)).load()
+    except Exception:                               # noqa: BLE001
+        return False
+    return True
+
+
 def _duration_label(seconds: float) -> str:
     minutes, remainder = divmod(int(round(seconds)), 60)
     return f"{minutes}:{remainder:02d}"
@@ -39,6 +78,7 @@ def inspect_audio(path: str, has_override_artwork: bool = False,
         "has_artwork": False,
         "artwork_source": "none",
         "artwork_preview": "",
+        "blank_cover": False,
     }
 
     try:
@@ -81,6 +121,7 @@ def inspect_audio(path: str, has_override_artwork: bool = False,
             result["has_artwork"] = True
             result["artwork_source"] = "embedded"
             result["artwork_preview"] = _thumbnail_data_url(embedded)
+            result["blank_cover"] = is_blank_cover(embedded)
         elif fallback_available or fallback_path:
             result["artwork_source"] = "fallback"
             if fallback_path:                       # show the design it will get

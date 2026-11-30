@@ -266,7 +266,8 @@ def _fit_caption(draw, text: str, cfg: RenderConfig, max_width: int,
     size = start_size
     font = _load_font(cfg, size)
     lines = _wrap_text(draw, text, font, max_width)
-    while len(lines) > max_lines and size > 12:
+    while size > 12 and (len(lines) > max_lines
+                         or any(draw.textlength(line, font=font) > max_width for line in lines)):
         size -= 2
         font = _load_font(cfg, size)
         lines = _wrap_text(draw, text, font, max_width)
@@ -309,7 +310,7 @@ def draw_caption(layer: Image.Image, track: str, artist: str,
 
     baseline = cfg.canvas_h - margin
     if artist:
-        artist_font = _load_font(cfg, artist_size)
+        artist_font = _fit_font(draw, artist, max_width, cfg, artist_size)
         _baseline_draw(draw, margin, baseline, artist, artist_font, cfg.caption_colour)
         baseline -= int(artist_size * 1.45)
 
@@ -632,7 +633,8 @@ def output_filename(artist, track, position: int = None, total: int = None) -> s
     number so the files sort in sheet order rather than alphabetically — which is
     the order they get posted in.
     """
-    base = sanitise_filename(f"{str(artist or '').strip()} - {str(track or '').strip()}")
+    parts = [str(part or "").strip() for part in (artist, track)]
+    base = sanitise_filename(" - ".join(part for part in parts if part))
     if position is None:
         return f"{base}.mp4"
     width = max(2, len(str(int(total or position))))
@@ -935,6 +937,16 @@ def _rotate_motion_blurred(record: Image.Image, angle: float, width_deg: float,
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGBA")
 
 
+def blurred_record(record: Image.Image, cfg: RenderConfig,
+                   num_frames: int = None) -> Image.Image:
+    """The record as it looks mid-spin: motion-blurred once, then just rotated per frame."""
+    num_frames = num_frames or int(round(cfg.spin_period_seconds * cfg.fps))
+    if (cfg.motion_blur_samples or 1) <= 1:
+        return record
+    return _rotate_motion_blurred(record, 0.0, 360.0 / num_frames * cfg.shutter_fraction,
+                                  cfg.motion_blur_samples)
+
+
 def iter_frames(record: Image.Image, num_frames: int, cfg: RenderConfig,
                 overlay: Image.Image = None, progress=None):
     """
@@ -948,12 +960,7 @@ def iter_frames(record: Image.Image, num_frames: int, cfg: RenderConfig,
     are produced. It observes the render and must never alter it.
     """
     step = 360.0 / num_frames
-    n_samples = cfg.motion_blur_samples or 1
-    if n_samples > 1:
-        spin_source = _rotate_motion_blurred(
-            record, 0.0, step * cfg.shutter_fraction, n_samples)
-    else:
-        spin_source = record
+    spin_source = blurred_record(record, cfg, num_frames)
 
     ox = (cfg.canvas_w - record.width) // 2
     oy = (cfg.canvas_h - record.height) // 2 + cfg.disc_offset_y

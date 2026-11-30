@@ -65,3 +65,20 @@ def test_static_layer_combines_overlay_and_caption():
     # Overlay content (top-left logo) + caption (bottom-left) => spans most of the height.
     assert box[1] < cfg.canvas_h * 0.2
     assert box[3] > cfg.canvas_h * 0.85
+
+
+def test_a_long_artist_shrinks_rather_than_running_off_the_side():
+    cfg = gv.RenderConfig()
+    layer = _blank(cfg)
+    gv.draw_caption(layer, "Track", "Kerri Chandler, Jerome Sydenham, Dennis Ferrer & "
+                                    "Osunlade featuring The Wonderful Choir", cfg)
+    box = layer.getchannel("A").getbbox()
+    assert box[2] <= cfg.canvas_w - cfg.caption_margin + 2
+
+
+def test_one_endless_word_shrinks_rather_than_running_off_the_side():
+    cfg = gv.RenderConfig()
+    layer = _blank(cfg)
+    gv.draw_caption(layer, "Supercalifragilisticexpialidociousandthensomemore", "A", cfg)
+    box = layer.getchannel("A").getbbox()
+    assert box[2] <= cfg.canvas_w - cfg.caption_margin + 2

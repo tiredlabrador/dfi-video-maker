@@ -46,12 +46,13 @@ _STAGES = [
 class RenderService:
     """Turns upload bytes plus settings into finished MP4s on disk."""
 
-    def __init__(self, work_dir: str | None = None):
+    def __init__(self, work_dir: str | None = None, uploads_dir: str | None = None):
         # Only clean up a directory we made ourselves; a caller-supplied one
         # (the tests, or a future "keep my renders here") is not ours to delete.
         self._owns_work_dir = work_dir is None
         self.work_dir = work_dir or tempfile.mkdtemp(prefix="dfi-video-")
-        self.uploads_dir = os.path.join(self.work_dir, "uploads")
+        # Kept elsewhere (and between runs) if told where; else thrown away with the rest.
+        self.uploads_dir = uploads_dir or os.path.join(self.work_dir, "uploads")
         self.output_dir = os.path.join(self.work_dir, "output")
         os.makedirs(self.uploads_dir, exist_ok=True)
         os.makedirs(self.output_dir, exist_ok=True)
@@ -112,7 +113,10 @@ class RenderService:
 
         name = gv.output_filename(request.artist, request.track,
                                   request.position, request.total)
-        out_path = os.path.join(self.output_dir, name)
+        # A folder each: two versions of a track can share a name, and a second
+        # render mustn't swap the file under the first one's download link.
+        folder = tempfile.mkdtemp(dir=self.output_dir)
+        out_path = os.path.join(folder, name)
 
         # The engine reports 0.0 to 1.0 across its own work; map that onto the
         # slice of the bar that is left after the preparation stages above.

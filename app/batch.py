@@ -40,6 +40,7 @@ class BatchItem:
     clip_start: str
     track: str
     artist: str
+    position: int | None = None        # its number in the list, if not its place in this batch
 
 
 @dataclass
@@ -82,7 +83,8 @@ def render_batch(service: RenderService, items: list[BatchItem],
     if not total:
         return results
 
-    slots = [BatchResult(item=item, position=index + 1) for index, item in enumerate(items)]
+    slots = [BatchResult(item=item, position=item.position or index + 1)
+             for index, item in enumerate(items)]
     results.extend(slots)
     # The overall bar is the average of every track's own 0 to 1, reported
     # under a lock so it only ever moves forwards.
@@ -97,14 +99,14 @@ def render_batch(service: RenderService, items: list[BatchItem],
             with lock:
                 done_so_far[index] = max(done_so_far[index], min(1.0, fraction))
                 shown[0] = max(shown[0], sum(done_so_far) / total)
-                progress(shown[0], f"{label} — {message}" if message else label)
+                progress(shown[0], f"{label}: {message.lower()}" if message else label)
         return report
 
     def render_one(index: int) -> None:
         result = slots[index]
         item, position = result.item, result.position
         result.started = True
-        report = reporter(index, f"{position} of {total}: {item.track}")
+        report = reporter(index, item.track)
         report(0.0, "Starting")
         try:
             request = RenderRequest(
@@ -128,7 +130,7 @@ def render_batch(service: RenderService, items: list[BatchItem],
     if progress is not None:
         done = sum(1 for r in results if r.status == "done")
         failed = total - done
-        summary = f"Finished — {done} of {total} rendered"
+        summary = f"Finished: {done} of {total} rendered"
         if failed:
             summary += f", {failed} could not be made"
         progress(1.0, summary)

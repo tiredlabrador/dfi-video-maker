@@ -23,11 +23,11 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import unicodedata
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import generate_video as gv
 from app.batch import BatchItem, render_batch, zip_results
-from app.inspector import inspect_audio
+from app.inspector import inspect_audio, is_image
 from app.jobs import JobStore
 from app.multipart import ParseError, parse_multipart
 from app.render_service import RenderRequest, RenderService
@@ -41,6 +41,7 @@ REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # gigabyte. Real files are 5-50MB.
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024      # 100 MB
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024   # a track sent straight to disk: 2GB
+KEEP_TRACKS_BYTES = 2 * 1024 * 1024 * 1024   # tracks kept between runs: a few months' worth
 MAX_OPEN_RANGE = 16 * 1024 * 1024         # most sent for one "to the end" request
 
 
@@ -224,6 +225,8 @@ class _Handler(BaseHTTPRequestHandler):
 
         if path.startswith("/api/divein/"):          # Dive In
             return self.server.divein.handle(self, "GET", path)
+        if path.startswith("/api/dig/"):             # The Dig's live preview
+            return self.server.dig.handle(self, path)
         if path == "/":
             return self._serve_static("index.html")
         if path.startswith("/static/"):
@@ -232,6 +235,8 @@ class _Handler(BaseHTTPRequestHandler):
             cfg = self.server.make_config()
             return self._json(200, {
                 "ok": True,
+                # Changes when the app is restarted: the page's renders are gone then.
+                "run": self.server.run_id,
                 "ffmpeg": shutil.which("ffmpeg") is not None,
                 "ffprobe": shutil.which("ffprobe") is not None,
                 # The brand font is licensed, so it is not in the public repo.
@@ -412,6 +417,9 @@ class _Handler(BaseHTTPRequestHandler):
         upload = files.get("file") or files.get("artwork") or files.get("audio")
         if upload is None:
             return self._error(400, "No file was sent.")
+        if upload is files.get("artwork") and not is_image(upload.content):
+            return self._error(400, "That image couldn't be opened. JPG or PNG works; "
+                                    "iPhone HEIC photos need exporting as JPG first.")
         path = self.server.render_service.save_upload(upload.filename,
                                                       upload.content)
         return self._json(200, {"upload_token": os.path.basename(path)})
@@ -456,6 +464,7 @@ class _Handler(BaseHTTPRequestHandler):
         # Resolve every token BEFORE starting anything. A batch takes minutes;
         # finding out at track seven that its file was never uploaded is much
         # worse than refusing the whole thing up front.
+        cfg = self.server.make_config(preview=bool(payload.get("preview")))
         items = []
         for position, entry in enumerate(raw_items, start=1):
             audio_path = self._resolve_token(entry.get("upload_token", ""))
@@ -464,7 +473,12 @@ class _Handler(BaseHTTPRequestHandler):
                     400, f"Track {position} refers to a file the app does not "
                          f"have. Choose it again.")
             artwork_path = None
-            if entry.get("artwork_token"):
+            if entry.get("artwork") == "dfi":        # the default, even over a cover
+                artwork_path = cfg.fallback_path
+                if artwork_path is None:
+                    return self._error(400, "The DFI artwork is missing from the app's "
+                                            "assets folder.")
+            elif entry.get("artwork_token"):
                 artwork_path = self._resolve_token(entry["artwork_token"])
                 if artwork_path is None:
                     return self._error(
@@ -474,10 +488,11 @@ class _Handler(BaseHTTPRequestHandler):
                 audio_path=audio_path, artwork_path=artwork_path,
                 clip_start=(entry.get("clip_start") or "0:00").strip() or "0:00",
                 track=(entry.get("track") or "").strip() or "Untitled",
-                artist=(entry.get("artist") or "").strip() or "Unknown artist",
+                artist=(entry.get("artist") or "").strip(),
+                # Its place in the list, when it's rendered on its own.
+                position=entry["position"] if isinstance(entry.get("position"), int) else None,
             ))
 
-        cfg = self.server.make_config(preview=bool(payload.get("preview")))
         service = self.server.render_service
 
         # The job holds the results list from the start and render_batch
@@ -524,8 +539,14 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(404, "No such track in that batch.")
         if result.status != "done" or not result.output_path:
             return self._error(409, "That track has not finished.")
-        self._send_file(result.output_path, "video/mp4",
-                        os.path.basename(result.output_path))
+        self._send_file(result.output_path, "video/mp4", self._numbered(result))
+
+    def _numbered(self, result) -> str:
+        """The video's name, with the number its place in the list has now (?n=3)."""
+        n = parse_qs(urlparse(self.path).query).get("n", [""])[0]
+        if not n.isdigit() or not 1 <= int(n) <= 999:
+            return os.path.basename(result.output_path)
+        return gv.output_filename(result.item.artist, result.item.track, int(n))
 
     def _serve_batch_zip(self, job_id: str) -> None:
         job = self.server.jobs.get(job_id)
@@ -593,14 +614,21 @@ class DFIServer(ThreadingHTTPServer):
     def __init__(self, address, handler, work_dir=None, verbose=False,
                  config_overrides=None):
         super().__init__(address, handler)
+        self.run_id = os.urandom(4).hex()
         self.jobs = JobStore()
-        self.render_service = RenderService(work_dir=work_dir)
-        from app.divein.api import DiveInService      # Dive In
+        from app.divein.api import DiveInService, tidy_uploads      # Dive In
+        from app.dig import DigService
         # A real run's scratch folder is wiped on every start, so the camera
         # sound it took minutes to read is kept in the Mac's own caches instead.
-        # So are uploaded mixes and photos, so a reload picks up where you were.
+        # So are uploaded tracks, mixes and photos, so a reload (or a restart)
+        # picks up where you were.
         caches = os.path.expanduser("~/Library/Caches/DFI Video Maker")
-        owned = self.render_service._owns_work_dir
+        owned = work_dir is None
+        tracks = os.path.join(caches, "dig-uploads") if owned else None
+        self.render_service = RenderService(work_dir=work_dir, uploads_dir=tracks)
+        if tracks:
+            tidy_uploads(tracks, KEEP_TRACKS_BYTES)
+        self.dig = DigService(self)
         self.divein = DiveInService(self.render_service.work_dir, self.jobs,
                                     os.path.join(caches, "footage-audio") if owned else None,
                                     os.path.join(caches, "divein-uploads") if owned else None)
