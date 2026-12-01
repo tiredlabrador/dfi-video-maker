@@ -139,7 +139,7 @@ function explainEmpty(v) {
   show($('stage-empty'), true);
   show($('empty-actions'), mode() === 'none');
   let title = 'Drop footage or a mix here';
-  let text = 'Clips on their own are each made whole. Add a mix to cut clips from a DJ set.';
+  let text = 'Clips on their own are each made whole. Add a mix (a file or a SoundCloud link) to cut clips from a DJ set.';
   if (mode() === 'clips') {
     title = 'That clip can’t be shown';
     text = 'Is the drive still plugged in? Choose the footage again.';

@@ -65,7 +65,8 @@ previous or next clip.
 A video per clip, made from the DJ's photo or the camera footage, plus a
 1:1 JPG for SoundCloud.
 
-1. **Mix**: drop it anywhere on the page. The footage (if chosen) is searched
+1. **Mix**: drop it anywhere on the page, or paste its SoundCloud link (unlisted
+   ones work: on the track, Share, then Copy link). The footage (if chosen) is searched
    for it; the white strip on the timeline shows what was filmed. **Remove**
    under the mix goes back to the clips on their own.
 2. **Photo** (optional): for photo clips and the JPG. **Details**: the artist's

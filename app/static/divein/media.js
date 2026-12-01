@@ -14,6 +14,7 @@ async function useAudio(file) {
   if (!file) return;
   chosenThisVisit = true;
   const seq = ++audioSeq;
+  $('soundcloud-link').disabled = false;
   $('audio-label').textContent = file.name;
   $('audio-hint').textContent = 'Copying…';
   let info;
@@ -23,11 +24,43 @@ async function useAudio(file) {
   } catch (error) {
     if (seq !== audioSeq) return;
     $('audio-label').textContent = state.audio ? state.audio.name : 'Choose the mix';
-    $('audio-hint').textContent = state.audio ? timecode(state.audio.duration) : 'or drop it anywhere';
+    $('audio-hint').textContent = state.audio ? timecode(state.audio.duration) : 'to cut clips from a DJ set';
     setError(error.message);
     return;
   }
   await mixChosen({ ...info, name: file.name }, true);
+}
+
+const SOUNDCLOUD = /^(https?:\/\/)?(on\.|www\.|m\.)?soundcloud\.com\/\S+$/i;
+
+/** The mix from a SoundCloud link (unlisted ones too): the app fetches it. */
+async function useSoundCloud(link) {
+  chosenThisVisit = true;
+  const seq = ++audioSeq;
+  const field = $('soundcloud-link');
+  const fail = (message) => {
+    if (seq !== audioSeq) return;                   // another mix was chosen meanwhile
+    $('audio-label').textContent = state.audio ? state.audio.name : 'Choose the mix';
+    $('audio-hint').textContent = state.audio ? timecode(state.audio.duration) : 'to cut clips from a DJ set';
+    field.disabled = false;
+    field.value = link;                             // to correct, or try again
+    setError(message);
+  };
+  $('audio-label').textContent = 'SoundCloud mix';
+  $('audio-hint').textContent = 'Finding it…';
+  field.value = '';
+  field.disabled = true;
+  let job;
+  try {
+    job = await (await postJSON('/api/divein/soundcloud', { link })).json();
+  } catch (error) { fail(error.message); return; }
+  const done = await followJob(job.id, (p) => {
+    if (seq === audioSeq) $('audio-hint').textContent = p.message || 'Getting it from SoundCloud';
+  });
+  if (seq !== audioSeq) return;
+  field.disabled = false;
+  if (done.status === 'error' || !done.audio) { fail(done.error || 'That couldn’t be fetched.'); return; }
+  await mixChosen(done.audio, true);
 }
 
 /** A mix is ready on the server: set everything up for it. `fresh`: a new choice, not a restore. */
@@ -292,6 +325,7 @@ function removeMix() {
   pause();
   closeExact();
   audioSeq += 1;
+  $('soundcloud-link').disabled = false;
   clearInterval(footagePolling);
   state.audio = null;
   state.overview = null;
@@ -344,9 +378,19 @@ function wireMedia() {
     }
     useDroppedFile(files[0]);
   });
-  document.addEventListener('paste', (e) => {           // paste a photo from anywhere...
+  const link = $('soundcloud-link');
+  link.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && link.value.trim()) useSoundCloud(link.value.trim());
+  });
+  document.addEventListener('paste', (e) => {           // paste a photo or a link from anywhere...
     const items = [...(e.clipboardData?.items || [])];
     const typing = e.target.closest && e.target.closest('input, textarea');
+    const words = (e.clipboardData?.getData('text/plain') || '').trim();
+    if ((!typing || e.target === link) && SOUNDCLOUD.test(words)) {
+      e.preventDefault();
+      useSoundCloud(words);
+      return;
+    }
     // ...except into a text box when there's text to paste.
     if (typing && items.some((i) => i.type === 'text/plain')) return;
     const item = items.find((i) => i.type.startsWith('image/'));

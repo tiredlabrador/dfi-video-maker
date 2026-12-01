@@ -11,6 +11,7 @@ body.divein:not(.mode-none) { --toast-bottom: 206px; }
 .pane { min-height: 0; overflow-y: auto; background: var(--panel); }
 .pane--project { border-right: 1px solid var(--line); }
 .pane--style { border-left: 1px solid var(--line); }
+.soundcloud-link { margin-top: .5rem; font-size: var(--t-sm); }
 .footage-status { margin: .45rem 0 0; }
 .details-grid { display: grid; grid-template-columns: 1fr 5.2rem; gap: .5rem; align-items: start; }
 .footage-status:empty { display: none; }

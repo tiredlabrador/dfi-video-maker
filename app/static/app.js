@@ -544,10 +544,11 @@ function wireListening() {
   $('prev-track').addEventListener('click', () => step(-1));
   $('next-track').addEventListener('click', () => step(1));
   $('deck-scrub').addEventListener('input', (e) => {
+    const to = Number(e.target.value);                // before pausing redraws the slider
     stopWatching();
     if (state.playing && state.playing !== state.selected) pause();
     cue(state.selected);
-    listen.currentTime = Number(e.target.value);
+    listen.currentTime = to;
     showDeck();
     if (state.selected) drawWave(state.selected);
   });

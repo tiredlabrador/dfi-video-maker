@@ -68,10 +68,15 @@ fi
 # shellcheck disable=SC1091
 source venv/bin/activate
 
-if ! python -c "import PIL, mutagen, numpy" >/dev/null 2>&1; then
+# Whenever the list of what's needed has changed, not just the first time.
+if ! cmp -s requirements.txt venv/.installed || ! python -c "import PIL, mutagen, numpy" >/dev/null 2>&1; then
   say "${DIM}Installing what's needed…${OFF}"
-  python -m pip install --quiet --upgrade pip
-  python -m pip install --quiet -r requirements.txt
+  python -m pip install --quiet --upgrade pip || true
+  if python -m pip install --quiet -r requirements.txt; then
+    cp requirements.txt venv/.installed
+  elif ! python -c "import PIL, mutagen, numpy" >/dev/null 2>&1; then
+    fail "Couldn't install what's needed. Are you online? Run this again."
+  fi
 fi
 
 # ── 4. Go ─────────────────────────────────────────────────────────────

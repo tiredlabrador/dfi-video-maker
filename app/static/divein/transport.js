@@ -309,7 +309,7 @@ function wireKeys() {
     const target = e.target;
     // Typing: every key is for the box. A focused switch, slider or button
     // keeps Space and the arrows for itself (Space ticks a box, arrows move a slider).
-    if (target.matches && target.matches('input:not([type]), input[type=text], input[type=number], textarea, select')) return;
+    if (target.matches && target.matches('input:not([type]), input[type=text], input[type=url], input[type=number], textarea, select')) return;
     if (target.matches && target.matches('button, input[type=checkbox], input[type=range]')
         && [' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
     const clip = mode() === 'clips' ? -1 : clipAtTime(state.playhead);

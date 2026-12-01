@@ -16,6 +16,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -34,7 +35,7 @@ from app.divein.compose import Scene, font_path, load_photo, missing_glyphs
 from app.divein.config import DEFAULTS, ConfigError, for_aspect, merge_config
 from app.divein.footage import FootageError, _probe, find_mix, list_videos, tidy_cache
 from app.divein.render import render_still, render_video, write_wav
-from app.divein import folders, footage_clip, transitions
+from app.divein import folders, footage_clip, soundcloud, transitions
 from app.divein.footage_look import OPTIONS as LOOK_OPTIONS, FootageLook, Graphics
 
 MAX_UPLOAD_BYTES = 3 * 1024 * 1024 * 1024        # 3GB: any mix, any format
@@ -159,6 +160,7 @@ class DiveInService:
         # Clips read from a folder, with no mix: token -> (their paths, what was found out).
         self._clips: dict[str, tuple[list[str], list[dict]]] = {}
         self._clip_jobs: set[str] = set()
+        self._mix_jobs: set[str] = set()                # mixes being fetched from SoundCloud
         self._clip_exports: set[str] = set()            # their files zip up as "Clips.zip"
         self._thumbs = _LRU(200)
         # DJI's D-Log M to Rec.709 file. Kept off GitHub (the repo is public and
@@ -207,6 +209,8 @@ class DiveInService:
                 return self._job_route(h, path[len("/api/divein/jobs/"):])
             if method == "POST" and path == "/api/divein/upload":
                 return h._json(200, self.upload(h))
+            if method == "POST" and path == "/api/divein/soundcloud":
+                return h._json(202, self._job_payload(self._from_soundcloud(self._read_json(h))))
             if method == "POST" and path == "/api/divein/still":
                 result = self._still(self._read_json(h))
                 if result is None:                      # a newer one superseded it
@@ -230,7 +234,7 @@ class DiveInService:
             if method == "POST" and path == "/api/divein/footage":
                 return h._json(202, self._job_payload(self._find_footage(self._read_json(h))))
             return h._error(404, "Not found.")
-        except (BadRequest, ConfigError, FootageError) as exc:
+        except (BadRequest, ConfigError, FootageError, soundcloud.LinkError) as exc:
             return h._error(400, str(exc))
         except Exception as exc:                       # noqa: BLE001
             # Never leave the page with a dropped connection: say something.
@@ -947,6 +951,38 @@ class DiveInService:
         return job
 
     # ── clips on their own, with no mix ──────────────────────────────────
+    def _from_soundcloud(self, d: dict):
+        """Start fetching a mix from a SoundCloud link: the same as uploading it."""
+        link = soundcloud.clean_link(d.get("link"))      # fail now, not mid-job
+
+        def work(progress):
+            progress(0.0, "Getting it from SoundCloud")
+            # Elsewhere until it's whole, so a failed fetch leaves nothing among the uploads.
+            with tempfile.TemporaryDirectory(dir=self.root) as folder:
+                path, title = soundcloud.fetch(
+                    link, folder, lambda f: progress(f * 0.97, f"Getting it from SoundCloud, {f:.0%}"))
+                try:
+                    duration = self._duration(path)
+                except BadRequest:
+                    raise soundcloud.LinkError("SoundCloud sent something that isn't audio. Try again.")
+                digest = hashlib.sha256()
+                with open(path, "rb") as handle:
+                    while chunk := handle.read(CHUNK):
+                        digest.update(chunk)
+                token = digest.hexdigest()[:32] + os.path.splitext(path)[1]
+                final = os.path.join(self.uploads, token)
+                partial = final + ".part"
+                shutil.copyfile(path, partial)           # the uploads may be on another disk
+                os.replace(partial, final)
+            self._durations[token] = duration
+            self.whole_sound(final)
+            progress(1.0, "Finished")
+            return {"token": token, "kind": "audio", "name": title, "duration": duration}
+        job = self.jobs.submit("divein", work, label="SoundCloud mix")
+        self._files[job.id] = []
+        self._mix_jobs.add(job.id)
+        return job
+
     def _read_clips(self, d: dict):
         """
         Start reading the videos in a folder on this Mac (or just the ones
@@ -1141,6 +1177,8 @@ class DiveInService:
             data["footage"] = job.result
         if job.id in self._clip_jobs and job.status == "done":
             data["clips"] = job.result
+        if job.id in self._mix_jobs and job.status == "done":
+            data["audio"] = job.result
         if job.id in self._sync and job.status in ("done", "error"):
             data["sync"] = self._sync[job.id]
         files = self._files.get(job.id, [])

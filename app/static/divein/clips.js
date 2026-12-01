@@ -31,6 +31,7 @@ function updateMode() {
   show($('footage-tag'), m === 'mix');
   show($('mix-tag'), m !== 'mix');
   show($('audio-actions'), m === 'mix');
+  show($('soundcloud-link'), m !== 'mix');
   show($('photo-section'), m === 'mix');
   show($('details-section'), m === 'mix' || $('tape-on').checked || $('name-on').checked);
   show($('clip-strip'), m === 'clips');
