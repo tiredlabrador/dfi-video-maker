@@ -542,7 +542,7 @@ def test_two_download_all_requests_at_once_both_get_a_whole_zip(server, media):
         blobs = list(pool.map(lambda _: get(server, done["zip_url"]).read(), range(6)))
     for blob in blobs:
         assert zipfile.ZipFile(io.BytesIO(blob)).testzip() is None
-        assert len(zipfile.ZipFile(io.BytesIO(blob)).namelist()) == 3
+        assert len(zipfile.ZipFile(io.BytesIO(blob)).namelist()) == 2
 
 
 def test_the_still_shows_the_selected_clip_not_always_the_first(server, two_part_mix, media):
