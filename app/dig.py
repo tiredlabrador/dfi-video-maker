@@ -171,14 +171,17 @@ class DigService:
         """The stretch of sound the video will have, cut as the render cuts it."""
         path = self._audio(h, query)
         start = max(0.0, gv.parse_timecode(query.get("start", "0")))
-        seconds = self.server.make_config().clip_length_seconds
+        level = query.get("level") == "1"
+        cfg = self.server.make_config(level=level)
+        seconds = cfg.clip_length_seconds
         os.makedirs(self.clips, exist_ok=True)
-        name = hashlib.sha1(f"{path}|{start:.2f}|{seconds}".encode()).hexdigest()[:20] + ".wav"
+        name = hashlib.sha1(f"{path}|{start:.2f}|{seconds}|{level}".encode()).hexdigest()[:20] + ".wav"
         out = os.path.join(self.clips, name)
         if not os.path.exists(out):
             partial = f"{out}.{threading.get_ident()}.part"
+            gain = gv.clip_gain(path, start, seconds, cfg.loudness_target)
             gv.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-ss", f"{start:.3f}", "-i", path,
-                    "-map", "0:a:0", "-t", str(seconds), "-ac", "2", "-ar", "44100",
+                    "-map", "0:a:0", "-t", str(seconds), "-af", f"volume={gain:.2f}dB", "-ac", "2", "-ar", "44100",
                     "-f", "wav", partial], "Cutting the clip")
             os.replace(partial, out)
             with self._lock:                             # the last few are plenty

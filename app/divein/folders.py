@@ -88,13 +88,14 @@ def locate_folder(name: str | None, files: list[dict], roots: list[str] | None =
     return found[0] if len(found) == 1 else None
 
 
-def choose_folder(start: str | None = None) -> str | None:
+def choose_folder(start: str | None = None,
+                  prompt: str = "Choose the camera footage folder") -> str | None:
     """Open the Mac's own folder chooser. The chosen folder, or None if closed."""
     where = ""
     if start and os.path.isdir(start):
         where = f' default location (POSIX file "{_quote(start)}")'
     script = ("activate\n"
-              f'POSIX path of (choose folder with prompt "Choose the camera footage folder"{where})')
+              f'POSIX path of (choose folder with prompt "{_quote(prompt)}"{where})')
     result = subprocess.run(["osascript", "-e", script], capture_output=True, text=True,
                             timeout=600)
     if result.returncode != 0:

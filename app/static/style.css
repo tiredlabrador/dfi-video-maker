@@ -223,6 +223,14 @@ details.more[open] > summary::before { transform: rotate(45deg); }
 .toast .toast-close { color: var(--muted); padding: .3rem; }
 .toast .toast-close svg { width: 13px; height: 13px; }
 
+/* ── Where videos are saved ──────────────────────────────────────── */
+.save-to { display: inline-flex; align-items: center; gap: .1rem; min-width: 0; font-size: var(--t-sm); }
+.save-to-choose { display: inline-flex; gap: .35rem; min-width: 0; padding: .25rem .4rem; font: inherit; color: var(--text); background: none;
+                  border: none; border-radius: 6px; cursor: pointer; white-space: nowrap; transition: background-color .12s ease; }
+.save-to-choose strong { font-weight: 600; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; }
+.save-to .icon-btn { width: 24px; height: 24px; }
+.save-to .icon-btn svg { width: 11px; height: 11px; }
+
 /* ── Progress ────────────────────────────────────────────────────── */
 .progress-bar { height: 4px; background: var(--panel-3); border-radius: 999px; overflow: hidden; }
 .progress-fill { height: 100%; width: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0);
@@ -235,6 +243,7 @@ details.more[open] > summary::before { transform: rotate(45deg); }
   .btn--ghost:hover:not(:disabled) { background: var(--panel-3); border-color: var(--faint); }
   .icon-btn:hover:not(:disabled) { background: var(--panel-3); color: var(--text); }
   .icon-btn--round:hover:not(:disabled) { background: #fff; color: #000; }
+  .save-to-choose:hover:not(:disabled) { background: var(--panel-3); }
   .link:hover { color: var(--text); text-decoration-color: currentColor; }
   .seg button:hover:not(:disabled), .chip:hover { color: var(--text); }
   .chip:hover { border-color: var(--faint); }

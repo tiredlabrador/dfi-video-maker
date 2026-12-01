@@ -23,7 +23,8 @@ const state = {
   playing: null,           // the track whose clip is playing
   watching: false,         // a rendered video has the stage
   busy: false,
-  job: null,               // {id, ids, preview, whole}: the render under way
+  job: null,               // {id, ids, whole}: the render under way
+  level: true,             // every clip as loud as the rest
   polling: null,
   artFor: null,            // the track whose artwork is being chosen
 };
@@ -238,10 +239,10 @@ function renderSide(track) {
   else if (r && r.status === 'pending') label = `<span class="state${r.running ? ' running' : ''}">${r.running ? 'Rendering' : 'Waiting'}</span>`;
   else if (r && r.status === 'error') label = '<span class="state error">Failed</span>';
   else if (stale) label = '<span class="state changed">Changed</span>';
-  else if (r && r.status === 'done') label = r.preview ? '<span class="state">Preview</span>' : `<span class="state done">${icon('check')}<span class="sr-only">Rendered</span></span>`;
+  else if (r && r.status === 'done') label = `<span class="state done">${icon('check')}<span class="sr-only">Rendered</span></span>`;
   const idle = !track.reading && !track.problem && !(r && r.status === 'pending');
   const ready = r && r.status === 'done' && !stale;
-  const key = `${label}|${idle}|${ready}|${state.busy}|${ready && r.download_url}|${indexOf(track)}`;
+  const key = `${label}|${idle}|${ready}|${state.busy}|${ready && r.download_url}|${indexOf(track)}|${saver.folder}`;
   if (side.dataset.key === key) return;               // rebuilding it would lose the keyboard's place
   side.dataset.key = key;
   side.innerHTML = label;
@@ -249,20 +250,20 @@ function renderSide(track) {
     const watch = button('Watch the video', 'film', () => { select(track); watchResult(track); });
     const download = document.createElement('a');
     download.className = 'icon-btn';
-    download.title = 'Download';
-    download.setAttribute('aria-label', `Download ${track.title || 'the video'}`);
+    download.title = saver.folder ? `Save to ${saver.name()}` : 'Download';
+    download.setAttribute('aria-label', `${download.title}: ${track.title || 'the video'}`);
     download.innerHTML = icon('download');
-    guard(download, () => fileURL(track), () => [track]);
+    guard(download, () => [track]);
     side.append(watch, download);
   }
-  if (idle && (!ready || r.preview)) {
+  if (idle && !ready) {
     const one = document.createElement('button');
     one.type = 'button';
     one.className = `btn btn--small btn--ghost render-one${r ? ' is-needed' : ''}`;
     one.textContent = 'Render';
     one.title = 'Render just this track';
     one.disabled = state.busy;
-    one.addEventListener('click', () => render([track], false));
+    one.addEventListener('click', () => render([track]));
     side.append(one);
   }
 }
@@ -280,7 +281,7 @@ function button(title, name, onClick) {
 
 /** What a video is made from. If that's changed since, it's out of date. */
 function madeFrom(track) {
-  return JSON.stringify([track.title.trim(), track.artist.trim(), track.start, track.art]);
+  return JSON.stringify([track.title.trim(), track.artist.trim(), track.start, track.art, state.level]);
 }
 
 function isStale(track) {
@@ -288,7 +289,7 @@ function isStale(track) {
   return Boolean(r && r.status === 'done' && track.made && madeFrom(track) !== track.made);
 }
 
-const isFinished = (t) => Boolean(t.result && t.result.status === 'done' && !t.result.preview && !isStale(t));
+const isFinished = (t) => Boolean(t.result && t.result.status === 'done' && !isStale(t));
 const indexOf = (track) => state.tracks.indexOf(track);
 const usable = () => state.tracks.filter((t) => !t.problem);
 
@@ -331,6 +332,16 @@ function removeTracks(tracks) {
     loadMissingWaves();
     saveSession();
   } });
+}
+
+/** Every clip as loud as the rest, or each as it came. */
+function setLevel(on) {
+  state.level = on;
+  for (const t of state.tracks) fillRow(t);
+  refreshHead();
+  if (state.selected) showAbout();
+  if (state.playing) replaySoon(); else cueSoon();
+  saveSession();
 }
 
 /* ── the waveform and the clip on it ─────────────────────────────── */
@@ -441,7 +452,7 @@ const player = () => listen;
 let cueTimer = null;
 let frame = 0;
 
-const clipURL = (track) => `/api/dig/clip?${query({ audio: track.token, start: track.start })}`;
+const clipURL = (track) => `/api/dig/clip?${query({ audio: track.token, start: track.start, ...(state.level ? { level: 1 } : {}) })}`;
 
 /** Have the selected track's clip ready, so it plays the moment you ask. */
 function cue(track) {
@@ -566,7 +577,6 @@ function refresh() {
   const n = state.tracks.length;
   show($('tracks-head'), n > 0);
   show($('tracks-empty'), n === 0);
-  show($('tracks-hint'), n > 1);
   $('tracks-count').textContent = plural(n, 'track');
   refreshHead();
   showDeck();
@@ -579,8 +589,6 @@ function refreshHead() {
   const go = $('render-all');
   if (!state.busy) go.textContent = able > 1 ? `Render ${able}` : 'Render';
   go.disabled = !ready;
-  $('preview-all').textContent = able > 1 ? 'Preview all' : 'Preview';
-  $('preview-all').disabled = !ready;
   const left = state.tracks.length - able;
   go.title = left ? `${plural(left, 'track')} can’t be used and will be left out` : '';
   $('clear-tracks').disabled = state.busy;
@@ -590,34 +598,52 @@ function refreshHead() {
   const zip = $('zip-download');
   show(zip, made > 1 && !state.busy);
   zip.classList.toggle('btn--ghost', !all);
-  zip.querySelector('span').textContent = all ? 'Download all' : `Download ${made}`;
+  const verb = saver.folder ? 'Save' : 'Download';
+  zip.querySelector('span').textContent = all ? `${verb} all` : `${verb} ${made}`;
   if (made > 1) zip.href = zipURL();
+  $('even-volume').disabled = state.busy;
 }
 
 const finished = () => state.tracks.filter(isFinished);
 
 const fileURL = (track) => `${track.result.download_url}?n=${indexOf(track) + 1}`;
-const zipURL = () => `/api/dig/zip?files=${finished().map((t) => `${t.result.job}:${t.result.index}:${indexOf(t) + 1}`).join(',')}`;
+const zipURL = (tracks = finished()) => `/api/dig/zip?files=${tracks.map((t) => `${t.result.job}:${t.result.index}:${indexOf(t) + 1}`).join(',')}`;
 
 /**
  * Follow a download link only once the file is known to be there: the app
  * forgets its renders when it's restarted, and the browser would save the
  * app's "gone" message as the video.
  */
-function guard(link, url, tracks) {
-  link.href = url();
+function guard(link, tracks) {
+  if (tracks().length) link.href = urlFor(tracks());
   link.setAttribute('download', '');
   link.addEventListener('click', async (e) => {
     e.preventDefault();
     try {
       await Promise.all([...new Set(tracks().map((t) => t.result.job))].map((id) => request(`/api/jobs/${id}`)));
-      downloadNow(url());
+      deliver(tracks());
     } catch (error) {
       if (error.status === 404) forgetRenders();
       if (error.status === 404) notify('Those videos are gone: the app was restarted since they were made. Render again.', 'warn');
       else if (connection.up) notify(error.message);
     }
   });
+}
+
+const urlFor = (tracks) => (tracks.length === 1 ? fileURL(tracks[0]) : zipURL(tracks));
+
+/** Finished videos, to where they go: the chosen folder, or Downloads (as one zip, if several). */
+function deliver(tracks) {
+  const url = urlFor(tracks);
+  if (!saver.folder) { downloadNow(url); return; }
+  saver.save(tracks.map((t) => ({ job: t.result.job, index: t.result.index, n: indexOf(t) + 1 })), () => downloadNow(url));
+}
+
+/** Everything that says where videos go. */
+function saverChanged() {
+  for (const t of state.tracks) renderSide(t);
+  refreshHead();
+  if (state.selected) showAbout();
 }
 
 function reorderFromList() {
@@ -722,7 +748,7 @@ function showAbout() {
   show(made, on);
   made.innerHTML = '';
   if (!on) return;
-  const wrong = r.preview ? [] : problemsWith(r.probe || {}, track);
+  const wrong = problemsWith(r.probe || {});
   made.classList.toggle('is-wrong', wrong.length > 0);
   const facts = document.createElement('span');
   facts.className = 'grow';
@@ -737,8 +763,8 @@ function showAbout() {
   watch.addEventListener('click', () => watchResult(track));
   const download = document.createElement('a');
   download.className = 'btn btn--small btn--ghost';
-  download.textContent = 'Download';
-  guard(download, () => fileURL(track), () => [track]);
+  download.textContent = saver.folder ? 'Save' : 'Download';
+  guard(download, () => [track]);
   made.append(facts, watch, download);
 }
 
@@ -760,7 +786,6 @@ function watchResult(track) {
   const video = $('player');
   const url = r.download_url;
   if (!(video.getAttribute('src') || '').endsWith(url)) video.src = url;
-  $('exact-label').textContent = r.preview ? 'Preview' : 'Rendered video';
   show(video, true);
   show($('exact-bar'), true);
   video.play().catch(() => {});
@@ -891,21 +916,21 @@ async function useOwnArtwork(track, file) {
 
 /* ── rendering ───────────────────────────────────────────────────── */
 
-async function render(tracks, preview) {
+async function render(tracks) {
   if (state.busy || !tracks.length) return;
   const chosen = tracks.filter((t) => !t.problem);
   if (!chosen.length) return;
   pause();
   stopWatching();
-  const whole = !preview && chosen.length === usable().length;
-  for (const t of chosen) { t.result = { status: 'pending', preview }; t.made = madeFrom(t); }
+  const whole = chosen.length === usable().length;
+  for (const t of chosen) { t.result = { status: 'pending' }; t.made = madeFrom(t); }
   setBusy(true);
   let job;
   try {
     job = await request('/api/batch', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        preview,
+        level: state.level,
         items: chosen.map((t) => ({
           upload_token: t.token, track: t.title.trim(), artist: t.artist.trim(),
           clip_start: String(t.start), position: indexOf(t) + 1,
@@ -920,7 +945,7 @@ async function render(tracks, preview) {
     setBusy(false);
     return;
   }
-  follow({ id: job.id, ids: chosen.map((t) => t.id), preview, whole });
+  follow({ id: job.id, ids: chosen.map((t) => t.id), whole });
 }
 
 function setBusy(busy) {
@@ -936,7 +961,7 @@ function progress(fraction) {
   const percent = Math.round(fraction * 100);
   $('progress-fill').style.transform = `scaleX(${fraction})`;
   $('batch-progress').setAttribute('aria-valuenow', String(percent));
-  $('render-all').textContent = state.job && state.job.preview ? `Previewing ${percent}%` : `Rendering ${percent}%`;
+  $('render-all').textContent = `Rendering ${percent}%`;
   document.title = `${percent}% · The Dig`;
 }
 
@@ -968,7 +993,7 @@ function take(job, now) {
     const t = known.get(job.ids[i]);                  // removed or not: there's Undo
     if (!t) return;
     const was = t.result && t.result.status;
-    t.result = { ...item, job: job.id, index: i, preview: job.preview };
+    t.result = { ...item, job: job.id, index: i };
     if (item.status !== was) fillRow(t); else renderSide(t);
   });
 }
@@ -991,11 +1016,8 @@ function finish(job, now) {
   const failed = mine.filter((t) => t.result && t.result.status === 'error').length;
   if (failed) notify(`${plural(failed, 'track')} couldn’t be made: the reason is under ${failed === 1 ? 'it' : 'each'}.`, 'warn', true);
   announce(`${plural(mine.length - failed, 'video')} made`);
-  if (job.preview) { if (mine.length === 1 && isDone(mine[0])) { select(mine[0]); watchResult(mine[0]); } return; }
-  // Straight to Downloads: all of it as one zip, or the one file.
   const made = mine.filter(isFinished);
-  if (job.whole && made.length > 1) downloadNow(zipURL());
-  else if (made.length === 1 && mine.length === 1) downloadNow(fileURL(made[0]));
+  if (made.length) deliver(job.whole && made.length > 1 ? finished() : made);
 }
 
 const isDone = (t) => Boolean(t.result && t.result.status === 'done');
@@ -1034,8 +1056,9 @@ function saveNow() {
       tracks: kept.map((t) => ({
         ...Object.fromEntries(KEPT.map((k) => [k, t[k]])),
         result: t.result && t.result.status !== 'pending' && t.result.job
-          ? { job: t.result.job, index: t.result.index, preview: t.result.preview } : null,
+          ? { job: t.result.job, index: t.result.index } : null,
       })),
+      level: state.level,
       selected: kept.indexOf(state.selected),
       job: state.job && { ...state.job, ids: state.job.ids.map((id) => kept.findIndex((t) => t.id === id)) },
     }));
@@ -1054,6 +1077,7 @@ function wireOtherTabs() {
 async function restoreSession() {
   let saved;
   try { saved = JSON.parse(localStorage.getItem(SESSION) || 'null'); } catch { saved = null; }
+  if (saved && saved.level === false) { state.level = false; $('even-volume').checked = false; }
   if (!saved || !saved.tracks || !saved.tracks.length) return;
   restoring = true;
   const tracks = saved.tracks.map(({ result, ...details }) => {
@@ -1092,7 +1116,7 @@ async function restoreSession() {
   if (state.selected) showAbout();
   if (saved.job && await jobNow(saved.job.id)) {      // a render was under way
     const ids = saved.job.ids.map((i) => (tracks[i] ? tracks[i].id : -1));
-    for (const t of tracks) if (ids.includes(t.id)) t.result = { status: 'pending', preview: saved.job.preview };
+    for (const t of tracks) if (ids.includes(t.id)) t.result = { status: 'pending' };
     setBusy(true);
     follow({ ...saved.job, ids });
   }
@@ -1156,6 +1180,8 @@ function wireKeys() {
   });
 }
 
+const saver = makeSaver('dig-save-folder', $('save-to'), () => saverChanged());
+
 function wire() {
   watchConnection({ onBack: loadMissingWaves, onRestart: () => { if (!state.job) forgetRenders(); } });
   wireListening();
@@ -1167,11 +1193,11 @@ function wire() {
   $('art-input').addEventListener('change', (e) => { useOwnArtwork(state.artFor, e.target.files[0]); state.artFor = null; e.target.value = ''; });
   opensArtMenu($('art-choice'), () => state.selected);
   $('clear-tracks').addEventListener('click', () => { if (state.tracks.length) removeTracks([...state.tracks]); });
-  $('render-all').addEventListener('click', () => render(usable(), false));
-  $('preview-all').addEventListener('click', () => render(usable(), true));
+  $('render-all').addEventListener('click', () => render(usable()));
+  $('even-volume').addEventListener('change', (e) => setLevel(e.target.checked));
   $('exact-close').addEventListener('click', stopWatching);
   $('player').addEventListener('play', pause);        // one sound at a time
-  guard($('zip-download'), zipURL, finished);
+  guard($('zip-download'), finished);
 
   Sortable.create($('track-list'), {
     handle: '.handle', animation: 150, easing: 'cubic-bezier(.23, 1, .32, 1)', onEnd: reorderFromList,

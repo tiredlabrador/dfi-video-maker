@@ -91,6 +91,7 @@ class RenderConfig:
     encode_preset: str = "veryfast"   # x264 speed/size trade-off (faster = bigger file)
     encode_crf: int = 21              # lower = better quality, bigger file
     motion_blur_samples: int = 1  # 1 = off; >1 enables 180-degree-style motion blur
+    loudness_target: float = None # LUFS to even every clip out to (None = leave as it is)
     shutter_fraction: float = 0.5 # 0.5 = a 180-degree shutter (blur spans half a frame)
 
 
@@ -1096,6 +1097,35 @@ def pipe_frames_to(command: list, chunks) -> None:
         raise RenderError(f"Render failed:\n{message}")
 
 
+PEAK_LIMIT_DB = -1.0        # never turned up past this: AAC overshoots a little
+
+
+def measure_loudness(audio_path: str, start: float, seconds: float):
+    """(loudness in LUFS, true peak in dB) of one stretch, or None if it's silent or unreadable."""
+    result = subprocess.run(
+        ["ffmpeg", "-nostdin", "-hide_banner", "-ss", f"{start:.3f}", "-t", f"{seconds:.3f}",
+         "-i", audio_path, "-map", "0:a:0", "-af", "loudnorm=print_format=json", "-f", "null", "-"],
+        capture_output=True, text=True, errors="replace")
+    found = [re.search(rf'"input_{key}"\s*:\s*"([^"]+)"', result.stderr) for key in ("i", "tp")]
+    if result.returncode != 0 or not all(found):
+        return None
+    loudness, peak = (float(m.group(1)) for m in found)
+    return (loudness, peak) if math.isfinite(loudness) and math.isfinite(peak) else None
+
+
+def clip_gain(audio_path: str, start: float, seconds: float, target) -> float:
+    """
+    How many dB to turn a clip up or down so it's as loud as the rest. One gain
+    for the whole clip: no compression, and never up past its own peaks.
+    """
+    measured = measure_loudness(audio_path, start, seconds) if target is not None else None
+    if measured is None:
+        return 0.0
+    loudness, peak = measured
+    gain = target - loudness
+    return gain if gain <= 0 else max(0.0, min(gain, PEAK_LIMIT_DB - peak))
+
+
 def stream_render(record, overlay, audio_path, start, output_path,
                   num_frames: int, cfg: RenderConfig, progress=None) -> None:
     """
@@ -1106,6 +1136,7 @@ def stream_render(record, overlay, audio_path, start, output_path,
     time — roughly twice as fast as the frames-on-disk route, same output.
     """
     total = int(round(cfg.clip_length_seconds * cfg.fps))
+    gain = clip_gain(audio_path, start, cfg.clip_length_seconds, cfg.loudness_target)
     command = [
         "ffmpeg", "-y", "-v", "error",
         "-f", "rawvideo", "-pix_fmt", "rgb24",
@@ -1115,6 +1146,7 @@ def stream_render(record, overlay, audio_path, start, output_path,
         "-t", str(cfg.clip_length_seconds),
         "-c:v", "libx264", "-preset", cfg.encode_preset, "-crf", str(cfg.encode_crf),
         "-pix_fmt", "yuv420p", "-r", str(cfg.fps),
+        *(["-af", f"volume={gain:.2f}dB"] if gain else []),
         "-c:a", "aac", "-ac", "2", "-ar", "44100", "-b:a", "192k",
         "-movflags", "+faststart", output_path,
     ]

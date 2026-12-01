@@ -302,3 +302,19 @@ def test_tracks_are_kept_between_runs_of_the_real_app(tmp_path, monkeypatch):
         assert os.path.exists(kept)
     finally:
         srv.server_close()
+
+
+def test_evening_the_volume_reaches_what_you_hear_and_the_video(server, bare, tmp_path):
+    token = add(server, bare)["upload_token"]
+    levels = []
+    for level in (None, "1"):
+        path = tmp_path / f"{level}.wav"
+        path.write_bytes(fetch(server, "/api/dig/clip", audio=token, start="0", level=level).read())
+        levels.append(gv.measure_loudness(str(path), 0, 5)[0])
+    assert abs(levels[0] - levels[1]) > 1
+    for level, heard in ((False, levels[0]), (True, levels[1])):
+        item = wait(server, post_json(server, "/api/batch", {"preview": True, "level": level, "items": [
+            {"upload_token": token, "track": "A", "artist": "B"}]})["id"])["items"][0]
+        video = tmp_path / f"{level}.mp4"
+        video.write_bytes(get(server, item["download_url"]).read())
+        assert abs(gv.measure_loudness(str(video), 0, 3)[0] - heard) < 0.8

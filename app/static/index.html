@@ -34,7 +34,6 @@
   <div class="spacer"></div>
   <div class="status" id="health" role="status" hidden></div>
   <div class="actions">
-    <button type="button" class="btn btn--ghost" id="preview-all" title="Small, quick versions of every track">Preview all</button>
     <button type="button" class="btn" id="render-all">Render</button>
   </div>
   <div class="bar-progress" id="batch-progress" role="progressbar" aria-label="Rendering" aria-valuemin="0" aria-valuemax="100" hidden><div class="progress-fill" id="progress-fill"></div></div>
@@ -48,8 +47,9 @@
       <button type="button" class="btn btn--small btn--ghost" id="add-tracks"><svg aria-hidden="true"><use href="#i-plus"/></svg> Add tracks</button>
       <button type="button" class="link" id="clear-tracks">Clear</button>
       <div class="spacer"></div>
-      <p class="small muted" id="tracks-hint">Numbered in posting order</p>
-      <a class="btn btn--small" id="zip-download" hidden download><svg aria-hidden="true"><use href="#i-download"/></svg> <span>Download all</span></a>
+      <label class="switch even" title="Makes every clip as loud as the rest, without squashing it. You hear it here too.">Even volume<input type="checkbox" id="even-volume" checked></label>
+      <span id="save-to"></span>
+      <a class="btn btn--small" id="zip-download" hidden><svg aria-hidden="true"><use href="#i-download"/></svg> <span>Download all</span></a>
     </div>
     <input type="file" id="tracks-input" accept="audio/*,.mp3,.wav,.flac,.m4a,.aiff,.aif" multiple hidden>
     <input type="file" id="art-input" accept="image/*" hidden>

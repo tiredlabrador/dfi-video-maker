@@ -31,6 +31,7 @@ from app.inspector import inspect_audio, is_image
 from app.jobs import JobStore
 from app.multipart import ParseError, parse_multipart
 from app.render_service import RenderRequest, RenderService
+from app.saving import FilesExist, SaveError, save_files
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -42,6 +43,7 @@ REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024      # 100 MB
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024   # a track sent straight to disk: 2GB
 KEEP_TRACKS_BYTES = 2 * 1024 * 1024 * 1024   # tracks kept between runs: a few months' worth
+LOUDNESS = -14.0      # LUFS, for "Even volume": what DFI's videos are mixed to
 MAX_OPEN_RANGE = 16 * 1024 * 1024         # most sent for one "to the end" request
 
 
@@ -291,6 +293,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self._upload()
         if path == "/api/batch":
             return self._start_batch()
+        if path == "/api/save":
+            return self._save()
+        if path == "/api/choose-save-folder":
+            return self._choose_save_folder()
         return self._error(404, "Not found.")
 
     def _read_form(self):
@@ -406,7 +412,7 @@ class _Handler(BaseHTTPRequestHandler):
             return payload
         if job.status == "done":
             payload["download_url"] = f"/api/jobs/{job.id}/file"
-            payload["filename"] = os.path.basename(job.result or "")
+            payload["filename"] = os.path.basename(job.result) if isinstance(job.result, str) else ""
         return payload
 
     def _serve_job_file(self, job_id: str) -> None:
@@ -464,6 +470,60 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(400, "The request body was not valid JSON.")
             return None
 
+    # -- saving straight into a folder ------------------------------------
+    def _choose_save_folder(self) -> None:
+        payload = self._read_json()
+        if payload is None:
+            return
+        from app.divein import folders
+        try:
+            folder = folders.choose_folder(str(payload.get("start") or "") or None,
+                                           prompt="Choose where to save the videos")
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            return self._error(500, str(exc))
+        return self._json(200, {"folder": folder})
+
+    def _finished_file(self, entry) -> tuple[str, str] | None:
+        """(where a finished video is, what to call it), or None if it's gone."""
+        if not isinstance(entry, dict) or not isinstance(entry.get("index"), int):
+            return None
+        job_id, index = str(entry.get("job")), entry["index"]
+        job = self.server.jobs.get(job_id)
+        if job is None or index < 0:
+            return None
+        if job.kind == "batch":
+            results = getattr(job, "results", None) or []
+            if index >= len(results) or results[index].status != "done":
+                return None
+            result = results[index]
+            path, name = result.output_path, os.path.basename(result.output_path)
+            if isinstance(entry.get("n"), int) and 1 <= entry["n"] <= 999:
+                name = gv.output_filename(result.item.artist, result.item.track, entry["n"])
+        else:
+            files = self.server.divein._files.get(job_id) or []
+            if index >= len(files) or job.status not in ("done", "error"):
+                return None
+            path, name = files[index], os.path.basename(files[index])
+        return (path, name) if os.path.isfile(path) else None
+
+    def _save(self) -> None:
+        """Copy finished videos into a folder. Never replaces a file unless told to."""
+        payload = self._read_json()
+        if payload is None:
+            return
+        wanted = payload.get("files")
+        found = [self._finished_file(e) for e in wanted] if isinstance(wanted, list) else []
+        if not found or None in found:
+            return self._error(404, "Those videos are gone: the app was restarted since "
+                                    "they were made. Make them again.")
+        try:
+            saved = save_files(payload.get("folder"), found, replace=payload.get("replace") is True)
+        except FilesExist as exc:
+            return self._json(409, {"error": str(exc), "exists": exc.names})
+        except SaveError as exc:
+            return self._error(400, str(exc))
+        return self._json(200, {"saved": saved})
+
     def _start_batch(self) -> None:
         payload = self._read_json()
         if payload is None:
@@ -475,7 +535,8 @@ class _Handler(BaseHTTPRequestHandler):
         # Resolve every token BEFORE starting anything. A batch takes minutes;
         # finding out at track seven that its file was never uploaded is much
         # worse than refusing the whole thing up front.
-        cfg = self.server.make_config(preview=bool(payload.get("preview")))
+        cfg = self.server.make_config(preview=bool(payload.get("preview")),
+                                      level=bool(payload.get("level")))
         items = []
         for position, entry in enumerate(raw_items, start=1):
             # Its place in the list, which isn't its place here if others were left out.
@@ -663,7 +724,7 @@ class DFIServer(ThreadingHTTPServer):
             return
         super().handle_error(request, client_address)
 
-    def make_config(self, preview: bool = False) -> gv.RenderConfig:
+    def make_config(self, preview: bool = False, level: bool = False) -> gv.RenderConfig:
         """
         Build the render settings.
 
@@ -679,6 +740,8 @@ class DFIServer(ThreadingHTTPServer):
             shutter_fraction=0.7,
         )
         settings.update(self.config_overrides)
+        if level:
+            settings["loudness_target"] = LOUDNESS
         if preview:
             settings.update(canvas_w=432, canvas_h=540, circle_diameter=332,
                             hole_diameter=10, clip_length_seconds=3)

@@ -198,12 +198,28 @@ function startExport() {
       if (error) setError(error);
       if (job && job.files && job.files.length) {
         showFiles(job);
-        // Straight to Downloads: all of it as one zip, or the one file.
-        const one = job.files[0];
-        downloadNow(job.zip_url || one.url, job.zip_url ? '' : one.name);
+        deliver(job);
       }
     });
 }
+
+/** What was made, to where it goes: the chosen folder, or Downloads (one zip, if several). `only`: one file's number. */
+function deliver(job, only = null) {
+  const one = job.files[only ?? 0];
+  const all = only === null && job.zip_url;
+  const download = () => downloadNow(all || one.url, all ? '' : one.name);
+  if (!saver.folder) { download(); return; }
+  const which = only === null ? job.files.map((_, i) => i) : [only];
+  saver.save(which.map((index) => ({ job: job.id, index })), download);
+}
+
+/** The finished files' links say what they'll do. */
+function saverChanged() {
+  for (const el of document.querySelectorAll('#file-list [data-save]')) el.textContent = saver.folder ? 'Save' : 'Download';
+  $('zip-link').textContent = saver.folder ? 'Save all' : 'Download all';
+}
+
+let saver = null;
 
 /* ── the results ─────────────────────────────────────────────────── */
 
@@ -232,13 +248,10 @@ async function stillThere(jobId) {
 }
 
 /** Follow a download link only once the files are known to be there. */
-function guardDownload(link, jobId) {
+function guardDownload(link, job, only = null) {
   link.addEventListener('click', async (e) => {
-    if (link.dataset.checked) { delete link.dataset.checked; return; }
     e.preventDefault();
-    if (!(await stillThere(jobId))) return;
-    link.dataset.checked = '1';
-    link.click();
+    if (await stillThere(job.id)) deliver(job, only);
   });
 }
 
@@ -246,7 +259,7 @@ function showFiles(job) {
   const list = $('file-list');
   list.innerHTML = '';
   const syncs = new Map((job.sync || []).map((s) => [s.clip, s]));
-  for (const f of job.files) {
+  job.files.forEach((f, i) => {
     const li = document.createElement('li');
     const name = document.createElement('span');
     name.className = 'fname';
@@ -268,8 +281,8 @@ function showFiles(job) {
     const link = document.createElement('a');
     link.href = f.url;
     link.download = f.name;
-    link.textContent = 'Download';
-    guardDownload(link, job.id);
+    link.dataset.save = '';
+    guardDownload(link, job, i);
     top.append(link);
     li.append(name, top);
     const number = Number((f.name.match(/ - (\d+)\.mp4$/) || [])[1] || (f.name.endsWith('.mp4') ? 1 : 0));
@@ -281,20 +294,22 @@ function showFiles(job) {
       li.append(note);
     }
     list.append(li);
-  }
+  });
   const old = $('zip-link');
   const zip = old.cloneNode(true);                  // drops the last export's click check
   old.replaceWith(zip);
   if (job.zip_url) {
     zip.href = job.zip_url;
     zip.download = mode() === 'clips' ? 'Clips.zip' : 'Dive In.zip';
-    guardDownload(zip, job.id);
+    guardDownload(zip, job);
   }
   show(zip, Boolean(job.zip_url));
+  saverChanged();
   show($('files'), true);
 }
 
 function wireExport() {
+  saver = makeSaver('divein-save-folder', $('save-to'), saverChanged);
   $('export-btn').addEventListener('click', () => {
     if (exportOpen()) closeExport(); else openExport();
   });

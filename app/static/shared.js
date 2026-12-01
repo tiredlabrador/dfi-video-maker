@@ -166,3 +166,90 @@ function downloadNow(url, name = '') {
   link.click();
   link.remove();
 }
+
+/* ── saving straight into a folder ───────────────────────────────── */
+
+/**
+ * Where finished videos go: Downloads, or a folder you've chosen, remembered
+ * under `key`. Fills `box` with a button to choose it; `onChange` is called
+ * when it changes.
+ */
+function makeSaver(key, box, onChange = () => {}) {
+  const saver = { folder: '' };
+  try { saver.folder = localStorage.getItem(key) || ''; } catch { /* private window: Downloads */ }
+  const choose = document.createElement('button');
+  choose.type = 'button';
+  choose.className = 'save-to-choose';
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.className = 'icon-btn';
+  back.title = 'Back to Downloads';
+  back.setAttribute('aria-label', 'Save to Downloads instead');
+  back.innerHTML = '<svg aria-hidden="true"><use href="#i-close"/></svg>';
+  box.classList.add('save-to');
+  box.append(choose, back);
+
+  const name = () => saver.folder.split('/').filter(Boolean).pop() || saver.folder;
+  const paint = () => {
+    choose.innerHTML = '<span class="muted">Save to</span> <strong></strong>';
+    choose.querySelector('strong').textContent = saver.folder ? name() : 'Downloads';
+    choose.title = saver.folder || 'Choose a folder to save straight into';
+    back.hidden = !saver.folder;
+  };
+  const set = (folder) => {
+    saver.folder = folder;
+    try { if (folder) localStorage.setItem(key, folder); else localStorage.removeItem(key); } catch { /* fine */ }
+    paint();
+    onChange();
+  };
+  choose.addEventListener('click', async () => {
+    choose.disabled = true;
+    choose.querySelector('strong').textContent = 'choose it in the window that opened…';
+    try {
+      const reply = await saver.post('/api/choose-save-folder', { start: saver.folder });
+      if (reply.folder) set(reply.folder);
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      choose.disabled = false;
+      paint();
+    }
+  });
+  back.addEventListener('click', () => { set(''); choose.focus(); });
+
+  saver.name = name;
+  saver.post = async (path, body) => {
+    let response;
+    try {
+      response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    } catch {
+      throw new Error('The app isn’t answering. Is its Terminal window still open?');
+    }
+    const reply = await response.json().catch(() => ({}));
+    if (!response.ok) throw Object.assign(new Error(reply.error || 'That didn’t work.'), { status: response.status, exists: reply.exists });
+    return reply;
+  };
+  /**
+   * Save finished videos ([{job, index, n}]) into the folder. Anything already
+   * there is asked about first; if it can't be done, `download` is offered.
+   */
+  saver.save = async (files, download, replace = false) => {
+    const folder = saver.folder, where = name();
+    try {
+      const { saved } = await saver.post('/api/save', { folder, files, replace });
+      notify(saved.length === 1 ? `“${saved[0]}” saved to ${where}.` : `${saved.length} files saved to ${where}.`, 'ok');
+    } catch (error) {
+      if (error.exists) {
+        const n = error.exists.length;
+        notify(n === 1 ? `“${error.exists[0]}” is already in ${where}.` : `${n} of those are already in ${where}.`,
+               'warn', true, { label: 'Replace', run: () => {
+                 if (saver.folder === folder) saver.save(files, download, true);
+                 else notify('You’ve changed the folder since. Save again.', 'warn');
+               } });
+      } else if (error.status === 404) notify(error.message, 'warn');
+      else notify(error.message, 'error', true, { label: 'Download', run: download });
+    }
+  };
+  paint();
+  return saver;
+}

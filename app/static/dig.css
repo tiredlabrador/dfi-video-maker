@@ -13,7 +13,8 @@ body.dig { display: flex; flex-direction: column; height: 100dvh; overflow: hidd
 .tracks-head { flex: none; display: flex; align-items: center; gap: .8rem; height: 54px;
                position: sticky; top: 0; z-index: 4; background: var(--bg); }
 .tracks-head h2 { margin: 0 .2rem 0 0; font-size: var(--t-md); font-weight: 600; }
-.tracks-head p { margin: 0; }
+.tracks-head .even { gap: .5rem; padding: 0; color: var(--muted); white-space: nowrap; }
+.tracks-head .save-to { flex: 0 1 auto; }
 .tracks-head .spacer { flex: 1; }
 
 .tracks-empty {
@@ -202,7 +203,7 @@ body.is-over .drop-over { display: grid; }
   .drop-over { right: 0; }
   .viewer-pane { border-left: none; border-top: 1px solid var(--line); overflow: visible; }
   .stage-area { flex: none; height: min(125vw, 560px); }
-  .brand span, #tracks-hint { display: none; }
+  .tracks-head { height: auto; min-height: 54px; flex-wrap: wrap; padding: .6rem 0; row-gap: .4rem; }
 }
 @media (max-width: 560px) {
   .track { grid-template-columns: 28px 48px minmax(0, 1fr) 62px 28px; column-gap: .5rem; }

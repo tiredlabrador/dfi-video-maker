@@ -115,6 +115,7 @@ body.divein:not(.mode-none) { --toast-bottom: 206px; }
   transition: transform .16s var(--ease-out), visibility 0s .16s;       /* out: quick */
 }
 .export-panel.is-open { transform: none; visibility: visible; transition: transform .28s var(--ease-drawer), visibility 0s; }
+.export-panel .save-to { display: flex; margin: 0 -.4rem; }
 .export-blocked { margin: .2rem 0 .7rem; font-size: var(--t-sm); color: var(--accent); text-wrap: pretty; }
 .export-head { margin-bottom: .8rem; }
 .export-list { list-style: none; padding: 0; margin: 0 0 .8rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; }
