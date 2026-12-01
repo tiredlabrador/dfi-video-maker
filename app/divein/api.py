@@ -224,6 +224,8 @@ class DiveInService:
                 payload = self._read_json(h)
                 job = self._start(payload, preview=path.endswith("preview"))
                 return h._json(202, self._job_payload(job))
+            if method == "POST" and path == "/api/divein/cover":
+                return h._json(202, self._job_payload(self._cover(self._read_json(h))))
             if method == "POST" and path == "/api/divein/choose-folder":
                 start = str(self._read_json(h).get("start") or "") or None
                 return h._json(200, {"folder": folders.choose_folder(start)})
@@ -847,7 +849,7 @@ class DiveInService:
             except BadRequest:
                 if "photo" in sources:
                     raise
-                # Footage clips only: a photo that's gone just means no square JPG.
+                # Footage clips only: a photo that's gone doesn't matter.
         if "photo" in sources and not has_photo:
             n = sources.index("photo") + 1
             raise BadRequest(f"Choose a photo first: clip {n} uses the photo.")
@@ -885,7 +887,7 @@ class DiveInService:
 
             seconds = cfg["audio"]["clip_seconds"]
             scene = self._scene(d, cfg, "portrait") if "photo" in sources else None
-            steps = len(starts) + 1
+            steps = len(starts)
             for i, start in enumerate(starts):
                 suffix = f" - {i + 1}.mp4" if len(starts) > 1 else ".mp4"
                 if sources[i] == "video":
@@ -909,12 +911,6 @@ class DiveInService:
                              progress=lambda f, m="", i=i: progress((i + f) / steps,
                                  f"Clip {i + 1} of {len(starts)}: {m}"))
                 files.append(out)
-            if has_photo and d.get("square", True):     # the 1:1 JPG is made from the photo
-                progress((steps - 1) / steps, "Making the square JPG")
-                square = self._scene(d, self._config(d, square=True), "square")
-                jpg = os.path.join(folder, self._filename(d, " - square.jpg"))
-                render_still(square, jpg, cfg["square"]["jpg_quality"])
-                files.append(jpg)
             progress(1.0, "Finished")
             return files
 
@@ -922,6 +918,24 @@ class DiveInService:
         job = self.jobs.submit("divein", work, label=label)
         self._files[job.id] = files
         self._sync[job.id] = sync
+        return job
+
+    def _cover(self, d: dict):
+        """Make the 1:1 JPG for SoundCloud, from just the photo."""
+        if not d.get("photo"):
+            raise BadRequest("Choose a photo first: the cover is made from it.")
+        self._photo(d["photo"])                          # fail now, not mid-job
+        cfg = self._config(d, square=True)
+        files: list = []
+
+        def work(progress):
+            out = os.path.join(tempfile.mkdtemp(dir=self.outputs), self._filename(d, " - cover.jpg"))
+            render_still(self._scene(d, cfg, "square"), out, cfg["square"]["jpg_quality"])
+            files.append(out)
+            progress(1.0, "Finished")
+            return files
+        job = self.jobs.submit("divein", work, label="Dive In cover")
+        self._files[job.id] = files
         return job
 
     # ── finding the mix in camera footage ────────────────────────────────
@@ -1213,7 +1227,7 @@ class DiveInService:
                         archive.write(path, arcname=os.path.basename(path))
                 os.replace(partial, zpath)
         first = os.path.basename(self._files[job.id][0])
-        name = re.sub(r"( - \d+)?\.(mp4|jpg)$", "", first).replace(" - square", "") + ".zip"
+        name = re.sub(r"( - \d+)?\.(mp4|jpg)$", "", first) + ".zip"
         if job.id in self._clip_exports:
             name = "Clips.zip"
         return h._send_file(zpath, "application/zip", name, "attachment")

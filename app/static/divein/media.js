@@ -294,6 +294,7 @@ async function usePhoto(file) {
     return;
   }
   resetCrop();
+  if (mode() === 'clips') state.format = 'square';    // the cover is what it's for
   await photoChosen({ ...info, name }, URL.createObjectURL(file));
 }
 
@@ -307,6 +308,7 @@ async function photoChosen(info, url) {
   $('photo-label').textContent = info.name;
   $('photo-drop').classList.add('is-set');
   $('photo-thumb').innerHTML = `<img alt="" src="${url}">`;
+  updateMode();
   designChanged(0);
   updateViewer();
   refreshExport();
@@ -318,6 +320,24 @@ async function photoChosen(info, url) {
     state.photoEl = img;
     prepareDraftSources();
   } catch { state.photoEl = null; state.srcBase = null; }
+}
+
+/** Take the photo away. */
+function removePhoto() {
+  pause();
+  closeExact();
+  chosenThisVisit = true;
+  if (state.photoURL && state.photoURL.startsWith('blob:')) URL.revokeObjectURL(state.photoURL);
+  Object.assign(state, { photo: null, photoURL: null, photoEl: null, srcBase: null, srcGhost: null });
+  resetCrop();
+  show($('draft'), false);
+  $('photo-label').textContent = 'Choose a photo';
+  $('photo-drop').classList.remove('is-set');
+  $('photo-thumb').innerHTML = '<svg><use href="#i-photo"/></svg>';
+  updateMode();
+  updateViewer();
+  refreshExport();
+  saveSession();
 }
 
 /** Take the mix away: back to the footage clips on their own. */
@@ -356,6 +376,7 @@ function useDroppedFile(file) {
 function wireMedia() {
   $('audio-drop').addEventListener('click', () => $('audio-input').click());
   $('photo-drop').addEventListener('click', () => $('photo-input').click());
+  $('photo-clear').addEventListener('click', removePhoto);
   $('audio-input').addEventListener('change', (e) => { useAudio(e.target.files[0]); e.target.value = ''; });
   $('photo-input').addEventListener('change', (e) => { usePhoto(e.target.files[0]); e.target.value = ''; });
   // Drop a mix or a photo anywhere on the page.
@@ -438,11 +459,21 @@ async function restoreSession() {
     const same = saved && saved.clips && saved.clips.folder === folder;
     readClips(folder, same ? saved.clips.names : null, saved || {});
   };
-  if (!saved || !saved.audio || !saved.audio.token) { clipsInstead(); return; }
+  const photoToo = async () => {
+    if (!saved || !saved.photo || !saved.photo.token || state.photo) return;
+    const url = `/api/divein/photo?token=${encodeURIComponent(saved.photo.token)}`;
+    const photo = await fetch(url).catch(() => null);
+    if (chosenThisVisit && state.photo) return;         // you chose another meanwhile
+    if (photo && photo.ok) {
+      if (saved.crop) state.crop = saved.crop;
+      await photoChosen(saved.photo, url);
+    } else if (photo) notify('The photo from last time is gone: choose it again.', 'warn');
+  };
+  if (!saved || !saved.audio || !saved.audio.token) { clipsInstead(); await photoToo(); return; }
   // Ask for the mix's outline: if the app still has the file, it answers.
   const check = await fetch(`/api/divein/overview?audio=${encodeURIComponent(saved.audio.token)}`)
     .catch(() => null);
-  if (!check || !check.ok || chosenThisVisit) { clipsInstead(); return; }
+  if (!check || !check.ok || chosenThisVisit) { clipsInstead(); await photoToo(); return; }
   state.starts = (saved.starts || []).filter((s) => Number.isFinite(s));
   state.sources = saved.sources || [];
   state.framing = saved.framing || [];
@@ -453,12 +484,6 @@ async function restoreSession() {
   if (saved.view) state.view = { ...state.view, ...saved.view };
   if (saved.crop) state.crop = saved.crop;
   await mixChosen(saved.audio, false);
-  if (saved.photo && saved.photo.token && !state.photo) {
-    const url = `/api/divein/photo?token=${encodeURIComponent(saved.photo.token)}`;
-    const photo = await fetch(url).catch(() => null);
-    if (chosenThisVisit && state.photo) { /* you chose another meanwhile */ }
-    else if (photo && photo.ok) await photoChosen(saved.photo, url);
-    else notify('The photo from last time is gone: choose it again.', 'warn');
-  }
+  await photoToo();
   notify('Picked up where you left off.', 'ok');
 }

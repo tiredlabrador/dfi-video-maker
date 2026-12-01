@@ -186,7 +186,7 @@ def test_the_moving_preview_is_a_small_mp4(server, media):
     assert data[4:8] == b"ftyp"
 
 
-def test_export_makes_one_video_per_start_time_plus_the_square_jpg(server, media):
+def test_export_makes_one_video_per_start_time_and_only_videos(server, media):
     mix, photo = media
     p = raw_upload(server, "photo", "dj.jpg", photo)["token"]
     a = raw_upload(server, "audio", "mix.mp3", mix)["token"]
@@ -194,11 +194,32 @@ def test_export_makes_one_video_per_start_time_plus_the_square_jpg(server, media
     done = wait(server, job["id"])
     assert done["status"] == "done", done.get("error")
     names = [f["name"] for f in done["files"]]
-    assert sum(n.endswith(".mp4") for n in names) == 2
-    assert sum(n.endswith(".jpg") for n in names) == 1
+    assert [n[-4:] for n in names] == [".mp4", ".mp4"]
     assert all(n.startswith("Dive In 02.01 - Artist Name") for n in names)
-    jpg = next(f for f in done["files"] if f["name"].endswith(".jpg"))
-    assert Image.open(io.BytesIO(get(server, jpg["url"]).read())).size == (1080, 1080)
+
+
+def test_the_cover_is_made_on_its_own_from_just_a_photo(server, media):
+    """No mix, no footage, no clips: the 1:1 JPG for SoundCloud."""
+    p = raw_upload(server, "photo", "dj.jpg", media[1])["token"]
+    done = wait(server, post_json(server, "/api/divein/cover", design(p))["id"])
+    assert done["status"] == "done", done.get("error")
+    assert [f["name"] for f in done["files"]] == ["Dive In 02.01 - Artist Name - cover.jpg"]
+    made = Image.open(io.BytesIO(get(server, done["files"][0]["url"]).read()))
+    assert made.size == (1080, 1080) and made.format == "JPEG"
+
+
+def test_the_cover_is_the_same_whatever_shape_the_videos_are(server, media):
+    p = raw_upload(server, "photo", "dj.jpg", media[1])["token"]
+    made = [get(server, wait(server, post_json(server, "/api/divein/cover", design(p, aspect=a))["id"])
+                ["files"][0]["url"]).read() for a in ("4:5", "9:16")]
+    assert made[0] == made[1]
+
+
+@pytest.mark.parametrize("photo", [None, "gone.jpg"])
+def test_a_cover_without_its_photo_is_refused_straight_away(server, photo):
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        post_json(server, "/api/divein/cover", design(photo))
+    assert caught.value.code == 400 and "photo" in caught.value.read().decode().lower()
 
 
 def test_a_start_time_that_cannot_be_read_is_refused_before_rendering(server, media):
@@ -505,7 +526,7 @@ def test_all_the_files_download_together(server, media):
     assert done["zip_url"]
     archive = zipfile.ZipFile(io.BytesIO(get(server, done["zip_url"]).read()))
     names = archive.namelist()
-    assert sum(n.endswith(".mp4") for n in names) == 2 and sum(n.endswith(".jpg") for n in names) == 1
+    assert [n[-4:] for n in names] == [".mp4", ".mp4"]
 
 
 # ── found in the second review ──────────────────────────────────────────
@@ -591,16 +612,6 @@ def test_a_strange_excerpt_request_gets_a_plain_answer(server, two_part_mix, que
 
 
 # ── the redesigned page's needs ─────────────────────────────────────────
-def test_the_square_jpg_can_be_left_out_of_an_export(server, media):
-    mix, photo = media
-    p = raw_upload(server, "photo", "dj.jpg", photo)["token"]
-    a = raw_upload(server, "audio", "mix.mp3", mix)["token"]
-    job = post_json(server, "/api/divein/export", design(p, a, starts="0:02", square=False))
-    done = wait(server, job["id"])
-    assert done["status"] == "done", done.get("error")
-    assert [f["name"][-4:] for f in done["files"]] == [".mp4"]
-
-
 def test_an_uploaded_photo_can_be_fetched_back_for_the_page(server, media):
     """After a reload the page shows the photo again without asking for it."""
     _, photo = media
@@ -739,7 +750,7 @@ def files_of(server, done):
     return {f["name"][-4:]: get(server, f["url"]).read() for f in done["files"]}
 
 
-def test_a_photo_clip_can_be_a_9_by_16_reel_and_the_square_jpg_is_unchanged(server, media, tmp_path):
+def test_a_photo_clip_can_be_a_9_by_16_reel(server, media, tmp_path):
     mix, photo = media
     p = raw_upload(server, "photo", "dj.jpg", photo)["token"]
     a = raw_upload(server, "audio", "mix.mp3", mix)["token"]
@@ -756,7 +767,6 @@ def test_a_photo_clip_can_be_a_9_by_16_reel_and_the_square_jpg_is_unchanged(serv
                            "stream=width,height", "-of", "csv=p=0", str(clip)],
                           capture_output=True, text=True, check=True).stdout.strip()
     assert size == "1080,1920"
-    assert made["9:16"][".jpg"] == made["4:5"][".jpg"]
 
 
 def test_the_page_can_show_a_reel_still(server, media):

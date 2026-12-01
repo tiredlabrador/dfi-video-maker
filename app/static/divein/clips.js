@@ -4,6 +4,7 @@
  *
  * What the page shows follows what's loaded (`mode()`):
  *   'none'   nothing yet: start with the footage
+ *   'cover'  just a photo: the 1:1 cover, to frame and export
  *   'clips'  footage, no mix: a strip of clips along the bottom, no timeline,
  *            no photo, and Details only if the tape or name is on
  *   'mix'    a mix: the full editor, clips cut from the mix's timeline
@@ -12,7 +13,8 @@
 
 function mode() {
   if (state.audio) return 'mix';
-  return state.clips ? 'clips' : 'none';
+  if (state.clips) return 'clips';
+  return state.photo ? 'cover' : 'none';
 }
 
 /** The clip being worked on in clips mode, or null. */
@@ -23,31 +25,34 @@ function currentClip() {
 /** Show the parts of the page this mode uses, and hide the rest. */
 function updateMode() {
   const m = mode();
-  if (m !== state.modeShown) show($('files'), false);   // what was made before isn't of this
+  if (m !== state.modeShown) {
+    show($('files'), false);                        // what was made before isn't of this
+    if (m === 'cover') state.format = 'square';     // all there is to see
+    else if (state.modeShown === 'cover') state.format = 'portrait';
+  }
   state.modeShown = m;
   document.body.classList.toggle('mode-clips', m === 'clips');
   document.body.classList.toggle('mode-mix', m === 'mix');
   document.body.classList.toggle('mode-none', m === 'none');
+  document.body.classList.toggle('mode-cover', m === 'cover');
   show($('footage-tag'), m === 'mix');
   show($('mix-tag'), m !== 'mix');
   show($('audio-actions'), m === 'mix');
   show($('soundcloud-link'), m !== 'mix');
-  show($('photo-section'), m === 'mix');
-  show($('details-section'), m === 'mix' || $('tape-on').checked || $('name-on').checked);
+  show($('photo-actions'), Boolean(state.photo));
+  show($('details-section'), m === 'mix' || Boolean(state.photo) || $('tape-on').checked || $('name-on').checked);
   show($('clip-strip'), m === 'clips');
   show($('mix-dock'), m !== 'clips');
-  show($('square-choice'), m !== 'clips');
-  show($('prev-clip'), m !== 'none');
-  show($('next-clip'), m !== 'none');
+  show($('square-choice'), m === 'mix' || Boolean(state.photo));
+  show($('prev-clip'), m === 'clips' || m === 'mix');
+  show($('next-clip'), m === 'clips' || m === 'mix');
   $('prev-clip').title = m === 'clips' ? 'Previous clip ([)' : 'Previous clip';
   $('next-clip').title = m === 'clips' ? 'Next clip (])' : 'Next clip';
-  if (m === 'clips' && state.format === 'square') {     // the 1:1 JPG is the photo's
-    state.format = 'portrait';
-    setSegment('format-choice', state.aspect);
-  }
+  if (m !== 'mix' && !state.photo) state.format = 'portrait';   // the 1:1 cover is the photo's
+  setSegment('format-choice', state.format === 'square' ? 'square' : state.aspect);
   // In clips mode the footage plays its own sound; with a mix, the mix's.
   $('footage').muted = m !== 'clips';
-  show($('timeline'), m !== 'none');
+  show($('timeline'), m === 'clips' || m === 'mix');
   updateActions();
   showLog();
 }
@@ -177,8 +182,17 @@ function renderClipStrip() {
   updateScrub();
 }
 
+/** From looking at the cover, back to the clips. */
+function leaveCover() {
+  if (state.format !== 'square') return;
+  state.format = 'portrait';
+  setSegment('format-choice', state.aspect);
+  prepareDraftSources();
+}
+
 function selectOwnClip(i) {
   if (!state.clips || i < 0 || i >= state.clips.list.length) return;
+  leaveCover();
   const wasPlaying = state.playing;
   if (i !== state.selected) {
     pause();
@@ -231,6 +245,7 @@ function footageSrc(at) {
 /** The viewer's target in clips mode: the selected clip, at the playhead. */
 function clipsTarget() {
   const clip = currentClip();
+  if (state.format === 'square') return { t: 0, clip: -1, source: 'photo', at: null };   // the cover
   if (!clip) return { t: 0, clip: -1, source: 'video', at: null };
   return { t: state.clipTime, clip: state.selected, source: 'video',
            at: { video: state.selected, time: state.clipTime, log: Boolean(clip.log) } };
@@ -261,6 +276,7 @@ function setOwnFraming(i, f) {
 function playOwnClip() {
   const clip = currentClip();
   if (!clip || state.playing) return;
+  leaveCover();
   closeExact();
   if (state.clipTime >= clip.duration - 0.1) state.clipTime = 0;
   state.playing = true;
@@ -287,7 +303,7 @@ function playOwnClip() {
 /** Everything the server needs to preview or export clips. */
 function clipsDesign(extra = {}) {
   return design({
-    audio: null, photo: null, starts: [], sources: [], square: false,
+    audio: null, photo: null, starts: [], sources: [],
     clips: state.clips.token,
     footage_crops: state.clips.list.map((_, i) => ownFraming(i)),
     ...extra,
@@ -330,7 +346,6 @@ function renderClipsExportList() {
     list.append(li);
   });
   const n = chosenClips().length;
-  show($('export-square-row'), false);
   const go = $('export-go');
   go.disabled = !n || state.busy;
   go.textContent = `Export ${n} clip${n === 1 ? '' : 's'}`;

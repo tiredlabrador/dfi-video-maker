@@ -87,6 +87,12 @@ function updateViewer(rough = false) {
 function updateHead() {
   if (mode() === 'clips') {
     const c = currentClip();
+    if (state.format === 'square') {
+      setText('clip-title', 'Cover');
+      setText('clip-range', '');
+      for (const id of ['source-seg', 'delete-clip', 'add-here']) show($(id), false);
+      return;
+    }
     setText('clip-title', c ? c.name.replace(/\.(mp4|mov|m4v)$/i, '') : '');
     setText('clip-range', `${state.selected + 1} of ${state.clips.list.length}`);
     for (const id of ['source-seg', 'delete-clip', 'add-here']) show($(id), false);
@@ -95,7 +101,7 @@ function updateHead() {
   const clip = state.audio ? clipAtTime(state.playhead) : -1;
   const len = clipLength();
   if (!state.audio) {
-    setText('clip-title', '');
+    setText('clip-title', state.photo ? 'Cover' : '');
     setText('clip-range', '');
   } else if (clip >= 0) {
     const s = state.starts[clip];
@@ -144,7 +150,7 @@ function explainEmpty(v) {
     title = 'That clip can’t be shown';
     text = 'Is the drive still plugged in? Choose the footage again.';
   } else if (state.audio && state.format === 'square') {
-    title = 'The 1:1 JPG is made from the photo';
+    title = 'The 1:1 cover is made from the photo';
     text = 'Choose a photo on the left.';
   } else if (state.audio && !state.footage && !state.photo) {
     title = 'Find the footage, or add a photo';
@@ -671,6 +677,7 @@ async function refreshFootageGraphics() {
 function setFormat(value) {
   if (value === 'square') state.format = 'square';
   else { state.format = 'portrait'; state.aspect = value === '9:16' ? '9:16' : '4:5'; }
+  pause();
   clampCrop();
   show($('draft'), false);
   prepareDraftSources();

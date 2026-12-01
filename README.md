@@ -7,7 +7,7 @@ Makes Instagram videos for DFI (Don't Fall In), on your own Mac:
 - **Video Processor**: camera clips with the DFI look and graphics, each made
   whole with its own sound. Add a mix and it becomes **Dive In**, the mix
   series: clips cut from the mix, from the camera footage or a treated photo of
-  the DJ, plus a 1:1 JPG for SoundCloud.
+  the DJ. The 1:1 cover for SoundCloud is its own export.
 
 Both are 1080×1350, H.264, AAC stereo. Start the app with `./run`; it opens in
 your browser and pulls the latest version from GitHub each time.

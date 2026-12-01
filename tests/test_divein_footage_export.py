@@ -197,7 +197,7 @@ def test_a_clip_that_was_not_filmed_is_refused_before_anything_renders(server, s
     assert "clip 1" in body["error"].lower() and "filmed" in body["error"].lower()
 
 
-def test_footage_clips_need_no_photo_and_then_there_is_no_square_jpg(server, shoot):
+def test_footage_clips_need_no_photo(server, shoot):
     token = found(server, shoot)
     _, job = call(server, "/api/divein/export", design(token))
     job = finished(server, job["id"])

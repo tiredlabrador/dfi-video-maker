@@ -2,7 +2,7 @@
    the right, the timeline along the bottom. One screen, no page scrolling. */
 
 body.divein { --style-w: 292px; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
-body.divein:not(.mode-none) { --toast-bottom: 206px; }
+body.divein:is(.mode-clips, .mode-mix) { --toast-bottom: 206px; }
 
 .editor {
   flex: 1; min-height: 0; position: relative; overflow: hidden;
@@ -58,7 +58,7 @@ body.divein:not(.mode-none) { --toast-bottom: 206px; }
                     transition: border-color .12s ease; }
 .mode-none .stage.is-over { border-color: var(--accent); outline: none; background: rgba(255, 225, 77, .03); }
 .mode-none :is(.viewer-head, .transport) { display: none; }
-.mode-none .pane--style { color: var(--muted); }
+:is(.mode-none, .mode-cover) .pane--style { color: var(--muted); }
 .stage.is-over { outline: 2px dashed var(--accent); outline-offset: -6px; }
 
 .frame, .footage-frame { position: absolute; inset: 0; user-select: none; touch-action: none; }
@@ -115,7 +115,9 @@ body.divein:not(.mode-none) { --toast-bottom: 206px; }
   transition: transform .16s var(--ease-out), visibility 0s .16s;       /* out: quick */
 }
 .export-panel.is-open { transform: none; visibility: visible; transition: transform .28s var(--ease-drawer), visibility 0s; }
-.export-panel .save-to { display: flex; margin: 0 -.4rem; }
+.photo-actions { display: flex; align-items: center; justify-content: space-between; gap: .9rem; margin-top: .5rem; }
+/* Just a photo: the cover, and nothing to play. */
+.mode-cover .transport { visibility: hidden; }
 .export-blocked { margin: .2rem 0 .7rem; font-size: var(--t-sm); color: var(--accent); text-wrap: pretty; }
 .export-head { margin-bottom: .8rem; }
 .export-list { list-style: none; padding: 0; margin: 0 0 .8rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; }

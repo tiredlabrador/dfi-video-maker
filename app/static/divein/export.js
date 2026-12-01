@@ -32,10 +32,11 @@ function closeExport() {
 
 /** The top bar's buttons: only when there's something to make. */
 function updateActions() {
-  const ready = mode() !== 'none' && !(mode() === 'mix' && !state.starts.length);
+  const ready = mode() === 'clips' || (mode() === 'mix' && state.starts.length > 0);
+  $('cover-btn').disabled = Boolean(state.busy);
   $('preview-btn').disabled = !ready || Boolean(state.busy);
   $('export-btn').disabled = !ready;
-  const why = mode() === 'none' ? 'Choose some footage first' : 'Add a clip first: double-click the timeline';
+  const why = mode() !== 'mix' ? 'Choose some footage first' : 'Add a clip first: double-click the timeline';
   $('export-btn').title = ready ? '' : why;
   $('preview-btn').title = ready ? 'Render a few seconds from the playhead, small, with sound and every effect' : why;
   if (!ready) closeExport();
@@ -59,7 +60,6 @@ function footageMissing() {
 /** What will be made: one line per clip, and anything that would stop it. */
 function renderExportList() {
   if (mode() === 'clips') { renderClipsExportList(); return; }
-  show($('export-square-row'), true);
   const list = $('export-list');
   list.innerHTML = '';
   const accent = ACCENTS[state.colour] || ACCENTS.yellow;
@@ -81,10 +81,6 @@ function renderExportList() {
     blocked = 'The footage isn’t loaded (is the drive plugged in?). Press Look again '
       + 'under Footage, or Remove the footage to make photo clips.';
   }
-  const square = $('export-square');
-  square.disabled = !state.photo;
-  square.checked = Boolean(state.photo) && state.squareWanted;
-  $('export-square-row').title = state.photo ? '' : 'Made from the photo: choose one to include it';
   const go = $('export-go');
   go.disabled = Boolean(blocked) || state.busy;
   const n = state.starts.length;
@@ -175,6 +171,22 @@ function previewOwnClip() {
     });
 }
 
+/** The 1:1 cover, on its own: straight to where files go. */
+function exportCover() {
+  if (state.busy || !state.photo) return;
+  const button = $('cover-btn');
+  const label = button.textContent;
+  button.textContent = 'Making it…';
+  runJob('cover', design(), () => {}, (job, error) => {
+    button.textContent = label;
+    if (error) { setError(error); return; }
+    if (job.files && job.files.length) {
+      deliver(job);
+      if (!saver.folder) notify('Cover downloaded.', 'ok');
+    }
+  });
+}
+
 function startExport() {
   if (state.busy) return;
   const own = mode() === 'clips';
@@ -185,7 +197,7 @@ function startExport() {
   $('progress-fill').style.transform = 'scaleX(0)';
   $('progress-text').textContent = 'Starting…';
   runJob('export', own ? clipsDesign({ include: chosenClips() })
-    : design({ square: Boolean(state.photo) && state.squareWanted }),
+    : design(),
     (f, message) => {
       $('progress-fill').style.transform = `scaleX(${f})`;
       $('progress-text').textContent = message;
@@ -315,7 +327,7 @@ function wireExport() {
   });
   $('export-close').addEventListener('click', closeExport);
   $('export-go').addEventListener('click', startExport);
-  $('export-square').addEventListener('change', (e) => { state.squareWanted = e.target.checked; });
+  $('cover-btn').addEventListener('click', exportCover);
   $('preview-btn').addEventListener('click', previewClip);
   $('exact-close').addEventListener('click', closeExact);
 }

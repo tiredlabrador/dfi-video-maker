@@ -29,7 +29,6 @@ const state = {
   overrides: {},
   defaults: null,
   polling: null,
-  squareWanted: true,     // make the 1:1 JPG (when there's a photo)
   // The clips
   starts: [],             // clip start times, in seconds
   sources: [],            // for each clip: 'auto' (footage if filmed), 'photo' or 'video'

@@ -20,7 +20,9 @@ A spinning record of the track's cover art, with the title and artist.
    hear there is what gets made.
 4. Drag the numbers to put tracks in posting order: the files are numbered
    `01`, `02`… to match, even if you move them after rendering.
-5. **Render** makes them all, and downloads them as one zip. To make just one
+5. **Render** makes them all, and downloads them as one zip (or saves them into
+   the folder you've set with **Save to**). **Even volume** makes every clip as
+   loud as the rest: you hear it as you listen. To make just one
    (or make it again after a change), use the **Render** on its row: it keeps
    its number.
 
@@ -62,14 +64,13 @@ previous or next clip.
 
 ### Dive In: clips cut from a mix
 
-A video per clip, made from the DJ's photo or the camera footage, plus a
-1:1 JPG for SoundCloud.
+A video per clip, made from the DJ's photo or the camera footage.
 
 1. **Mix**: drop it anywhere on the page, or paste its SoundCloud link (unlisted
    ones work: on the track, Share, then Copy link). The footage (if chosen) is searched
    for it; the white strip on the timeline shows what was filmed. **Remove**
    under the mix goes back to the clips on their own.
-2. **Photo** (optional): for photo clips and the JPG. **Details**: the artist's
+2. **Photo** (optional): for photo clips and the cover. **Details**: the artist's
    name and the episode, e.g. `02.01`.
 3. **Clips**: click the timeline to move the playhead (the viewer shows that
    moment), then **+ Clip** (or double-click) to add a clip there. Drag a clip
@@ -84,6 +85,17 @@ Pick the video's shape under the viewer: 4:5 for posts, 9:16 for Reels. The
 page remembers where you were, even after a restart. If a name uses a letter
 the brand font doesn't have (Ł, Č, Ж and the like), the page warns you: it won't
 appear in the video.
+
+### The cover for SoundCloud
+
+Choose a **Photo** (nothing else is needed), fill in the artist and episode,
+drag the picture to frame it, then **Export cover (1:1 JPG)** under the photo.
+It's separate from the videos, so make it whenever you like.
+
+## Saving
+
+**Save to**, at the top, sends finished files straight into a folder (the week's
+folder in Drive, say) instead of Downloads. It asks before replacing anything.
 
 ## If something goes wrong
 

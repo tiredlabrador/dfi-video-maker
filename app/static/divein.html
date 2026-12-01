@@ -34,6 +34,7 @@
   <div class="spacer"></div>
   <div class="status" id="health" role="status" hidden></div>
   <div class="actions">
+    <span id="save-to"></span>
     <button type="button" class="btn btn--ghost" id="preview-btn" title="Render a few seconds from the playhead, small, with sound and every effect">Preview clip</button>
     <button type="button" class="btn" id="export-btn" aria-expanded="false" aria-controls="export-panel">Export</button>
   </div>
@@ -77,9 +78,13 @@
       <button type="button" class="filecard" id="photo-drop">
         <span class="thumb" id="photo-thumb"><svg><use href="#i-photo"/></svg></span>
         <span class="what"><span class="name" id="photo-label">Choose a photo</span>
-          <span class="sub">for photo clips and the JPG</span></span>
+          <span class="sub">for photo clips and the cover</span></span>
       </button>
       <input type="file" id="photo-input" accept="image/*" hidden>
+      <div class="photo-actions" id="photo-actions" hidden>
+        <button type="button" class="btn btn--small btn--ghost" id="cover-btn" title="The 1:1 cover for SoundCloud, on its own">Export cover (1:1 JPG)</button>
+        <button type="button" class="link" id="photo-clear">Remove</button>
+      </div>
     </section>
 
     <section class="section" id="details-section">
@@ -148,7 +153,7 @@
       <div class="seg format-seg" role="radiogroup" aria-label="Format" id="format-choice">
         <button type="button" role="radio" data-value="4:5" aria-checked="true" title="Instagram posts">4:5 video</button>
         <button type="button" role="radio" data-value="9:16" aria-checked="false" title="Reels and Stories">9:16 video</button>
-        <button type="button" role="radio" data-value="square" aria-checked="false" title="The still for SoundCloud, made from the photo" id="square-choice">1:1 JPG</button>
+        <button type="button" role="radio" data-value="square" aria-checked="false" title="The cover for SoundCloud, made from the photo" id="square-choice">1:1 cover</button>
       </div>
     </div>
     <audio id="listen" preload="auto" hidden></audio>
@@ -213,9 +218,7 @@
     <div class="section-head export-head"><h2>Export</h2>
       <button type="button" class="icon-btn" id="export-close" aria-label="Close" title="Close"><svg><use href="#i-close"/></svg></button></div>
     <ol class="export-list" id="export-list"></ol>
-    <label class="switch" id="export-square-row">1:1 JPG for SoundCloud<input type="checkbox" id="export-square" checked></label>
     <p class="export-blocked" id="export-blocked" role="status" hidden></p>
-    <div id="save-to"></div>
     <button type="button" class="btn export-go" id="export-go">Export</button>
     <div class="export-progress" id="export-progress" hidden>
       <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
