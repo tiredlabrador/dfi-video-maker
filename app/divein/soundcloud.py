@@ -7,9 +7,12 @@ file that was uploaded; otherwise the best quality SoundCloud streams.
 from __future__ import annotations
 
 import os
-from urllib.parse import urlsplit
+import re
+import time
+from urllib.parse import parse_qs, urlsplit
 
 HOSTS = {"soundcloud.com", "www.soundcloud.com", "m.soundcloud.com", "on.soundcloud.com"}
+PAUSE = 2                    # seconds before a second try
 
 
 class LinkError(ValueError):
@@ -32,8 +35,32 @@ def clean_link(text) -> str:
     return parts._replace(scheme="https", netloc=parts.netloc.lower()).geturl()
 
 
+def _with_secret(link: str) -> str:
+    """A private link's other spelling (?secret_token=s-x) as the one yt-dlp reads (/s-x)."""
+    parts = urlsplit(link)
+    secret = parse_qs(parts.query).get("secret_token", [""])[0]
+    if not re.fullmatch(r"s-[A-Za-z0-9]+", secret):
+        return link
+    return parts._replace(path=f"{parts.path.rstrip('/')}/{secret}", query="").geturl()
+
+
 def fetch(link: str, folder: str, progress) -> tuple[str, str]:
     """Save the track's sound into `folder`: (its path, its title). `progress(0 to 1)` as it goes."""
+    for last in (False, True):
+        try:
+            return _fetch_once(link, folder, progress)
+        except LinkError:
+            raise
+        except Exception as exc:                         # noqa: BLE001 - turned into words below
+            print("SoundCloud:", exc, flush=True)        # the detail, in the Terminal window
+            said = _explain(str(exc))
+            if last or not said.startswith(UNEXPECTED):  # a wrong link is wrong however often it's tried
+                raise LinkError(said)
+            time.sleep(PAUSE)
+    raise AssertionError("unreachable")
+
+
+def _fetch_once(link: str, folder: str, progress) -> tuple[str, str]:
     try:
         import yt_dlp
         from yt_dlp.networking import HEADRequest
@@ -54,18 +81,12 @@ def fetch(link: str, folder: str, progress) -> tuple[str, str]:
         "concurrent_fragment_downloads": 4,
         "allowed_extractors": ["soundcloud$"],           # one track: no playlists, no other sites
     }
-    try:
-        with yt_dlp.YoutubeDL(options) as ydl:
-            if urlsplit(link).netloc == "on.soundcloud.com":       # a short link: see where it goes
-                link = clean_link(ydl.urlopen(HEADRequest(link)).url)
-            info = ydl.extract_info(link)
-            path = info["requested_downloads"][0]["filepath"]
-            return path, str(info.get("title") or "SoundCloud mix")
-    except LinkError:
-        raise
-    except Exception as exc:                             # noqa: BLE001 - turned into words below
-        print("SoundCloud:", exc)                        # the detail, in the Terminal window
-        raise LinkError(_explain(str(exc)))
+    with yt_dlp.YoutubeDL(options) as ydl:
+        if urlsplit(link).netloc == "on.soundcloud.com":           # a short link: see where it goes
+            link = clean_link(ydl.urlopen(HEADRequest(link)).url)
+        info = ydl.extract_info(_with_secret(link))
+        path = info["requested_downloads"][0]["filepath"]
+        return path, str(info.get("title") or "SoundCloud mix")
 
 
 class _Quiet:
@@ -74,6 +95,9 @@ class _Quiet:
     def info(self, message): pass
     def warning(self, message): pass
     def error(self, message): pass
+
+
+UNEXPECTED = "SoundCloud wouldn't hand that track over"
 
 
 def _explain(detail: str) -> str:
@@ -86,5 +110,6 @@ def _explain(detail: str) -> str:
         return "SoundCloud couldn't be reached. Are you online?"
     if "drm" in low or "403" in low or "geo" in low:
         return "SoundCloud won't let that track be fetched. Download the file and drop it here instead."
-    return ("SoundCloud wouldn't hand that track over (it may have changed how it works). "
-            "Try again, or drop the file here instead.")
+    reason = re.split(r"\(caused by|; please report|\. You may|https?://", detail)[0]
+    reason = re.sub(r"^ERROR:\s*|\[[^\]]*\]\s*", "", reason).strip(" .:")[:160]
+    return f"{UNEXPECTED} ({reason or 'no reason given'}). Try again, or drop the file here instead."

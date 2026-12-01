@@ -66,3 +66,37 @@ def test_a_bad_link_is_refused_straight_away(server):
     with pytest.raises(urllib.error.HTTPError) as caught:
         post_json(server, "/api/divein/soundcloud", {"link": "https://example.com/a"})
     assert caught.value.code == 400
+
+
+def test_an_unexpected_failure_says_what_soundcloud_said():
+    """"It may have changed" alone can't be acted on by anyone."""
+    said = soundcloud._explain("ERROR: [soundcloud] a/b: Unable to fetch: HTTP Error 429: Too Many Requests "
+                               "(caused by <HTTPError 429>); please report this issue on https://github.com/x")
+    assert "429: Too Many Requests" in said and "github" not in said and "ERROR" not in said
+
+
+def test_a_hiccup_is_tried_again_but_a_wrong_link_is_not(monkeypatch):
+    calls = []
+
+    def once(link, folder, progress):
+        calls.append(link)
+        if len(calls) == 1:
+            raise RuntimeError("Connection reset by peer")
+        return "path", "title"
+    monkeypatch.setattr(soundcloud, "_fetch_once", once)
+    monkeypatch.setattr(soundcloud, "PAUSE", 0)
+    assert soundcloud.fetch(SECRET, "folder", lambda f: None) == ("path", "title")
+
+    def missing(link, folder, progress):
+        calls.append(link)
+        raise RuntimeError("HTTP Error 404: Not Found")
+    calls.clear()
+    monkeypatch.setattr(soundcloud, "_fetch_once", missing)
+    with pytest.raises(LinkError, match="no track"):
+        soundcloud.fetch(SECRET, "folder", lambda f: None)
+    assert len(calls) == 1
+
+
+def test_a_private_link_written_the_other_way_is_understood():
+    assert soundcloud._with_secret("https://soundcloud.com/a/b?secret_token=s-x") == "https://soundcloud.com/a/b/s-x"
+    assert soundcloud._with_secret(SECRET + "?si=1") == SECRET + "?si=1"
