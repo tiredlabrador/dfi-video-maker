@@ -199,6 +199,14 @@ def test_what_you_hear_is_the_stretch_that_will_be_rendered(server, bare):
     assert abs(seconds - 3) < 0.15                           # the track ends: so does the clip
 
 
+def test_a_file_that_is_there_but_unreadable_is_not_called_gone(server):
+    """The page forgets tracks that are gone, so this mustn't look the same."""
+    path = os.path.join(server.render_service.uploads_dir, "junk.mp3")
+    with open(path, "wb") as handle:
+        handle.write(b"not audio")
+    assert status_of(lambda: fetch(server, "/api/dig/peaks", audio="junk.mp3"))[0] == 422
+
+
 def test_files_the_app_no_longer_has_say_so(server):
     for path in ("/api/dig/peaks", "/api/dig/clip", "/api/dig/disc"):
         code, _ = status_of(lambda p=path: fetch(server, p, audio="gone.mp3", art="cover", start="0"))
@@ -230,6 +238,21 @@ def test_the_zip_gathers_videos_made_at_different_times(server, bare):
     assert 'filename="The Dig.zip"' in response.headers["Content-Disposition"]
     names = zipfile.ZipFile(io.BytesIO(response.read())).namelist()
     assert names == ["01 X - Two.mp4", "02 X - One.mp4"]
+
+
+def test_the_zip_keeps_each_tracks_number_when_one_above_it_is_left_out(server, bare):
+    token = add(server, bare)["upload_token"]
+    job = wait(server, post_json(server, "/api/batch", {"preview": True, "items": [
+        {"upload_token": token, "track": "Two", "artist": "X", "position": 2}]})["id"])
+    response = fetch(server, "/api/dig/zip", files=f"{job['id']}:0:2")
+    assert zipfile.ZipFile(io.BytesIO(response.read())).namelist() == ["02 X - Two.mp4"]
+
+
+def test_a_missing_file_is_named_by_its_number_in_the_list(server):
+    request = urllib.request.Request(
+        server.base_url + "/api/batch", method="POST", headers={"Content-Type": "application/json"},
+        data=json.dumps({"items": [{"upload_token": "gone.mp3", "position": 4}]}).encode())
+    assert "Track 4" in status_of(lambda: urllib.request.urlopen(request))[1]
 
 
 def test_moving_a_track_renumbers_its_download_without_another_render(server, bare):

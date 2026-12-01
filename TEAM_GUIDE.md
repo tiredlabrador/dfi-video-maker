@@ -1,30 +1,42 @@
-# DFI Video Maker — Team Guide
+# DFI Video Maker: Team Guide
 
 Makes DFI's Instagram videos on your Mac. You don't touch any code.
 
-**Set it up once** — see `INSTALL.md`, or https://tiredlabrador.github.io/dfi-video-maker/
+**Set it up once**: see `INSTALL.md`, or https://tiredlabrador.github.io/dfi-video-maker/
 
-**Open it** — double-click **run** in the `dfi-video-maker` folder. It opens in
+**Open it**: double-click **run** in the `dfi-video-maker` folder. It opens in
 your browser and updates itself every time. Leave the Terminal window open while
 you work.
 
-## The Dig — track recommendations
+## The Dig: track recommendations
 
 A spinning record of the track's cover art, with the title and artist.
 
 1. Drag the audio files onto the page (MP3, FLAC, WAV, AIFF or M4A). One track
    or a whole batch: it's the same list.
-2. Check each track's title and artist. Click the waveform where the 25-second
-   clip should start (or drag the yellow clip); ▶ plays it.
-3. Drag the ⠿ handle to put tracks in posting order: files are numbered `01`,
-   `02`… to match.
-4. **Preview** makes a quick small version; **Render** makes the real ones,
-   then **Download all**.
+2. Check each track's title and artist: click one to change it. Click the
+   waveform where the 25-second clip should start, or drag the yellow clip.
+3. Press ▶ to hear it. On the right is the video itself, live: what you see and
+   hear there is what gets made.
+4. Drag the numbers to put tracks in posting order: the files are numbered
+   `01`, `02`… to match, even if you move them after rendering.
+5. **Render** makes them all, and downloads them as one zip. To make just one
+   (or make it again after a change), use the **Render** on its row: it keeps
+   its number.
 
-Check the artwork before rendering: bootlegs sometimes have adverts or the wrong
-album baked in as cover art. Click a track's artwork to swap in another image.
+**Artwork.** Click a track's record for the choice: the track's own cover, the
+DFI artwork, or an image of yours (you can also drop one on the row). "Use the
+DFI artwork on every track" is in the same menu. Check the covers before
+rendering: bootlegs sometimes have adverts or the wrong album baked in. Beatport's
+grey "no artwork" cover is spotted and swapped for the DFI artwork for you.
 
-## Video Processor — camera clips, and the Dive In mix series
+Your list is remembered, even after a restart. **Clear** starts the next one.
+
+Keys: Space plays and pauses; ↑ ↓ move between tracks; ← → move the clip 1 second
+(Shift: 5, Option: a tenth); Delete removes the track. With a number selected,
+↑ ↓ move that track up and down the list.
+
+## Video Processor: camera clips, and the Dive In mix series
 
 Start with the **Footage**: click the box to choose a folder of clips, or drop a
 folder (or just some clips) anywhere on the page. What happens next depends on
@@ -48,7 +60,7 @@ Each clip is made whole, with its own sound.
 Keys: Space plays and pauses; ← → move 1 second (Shift: 5); [ and ] go to the
 previous or next clip.
 
-### Dive In — clips cut from a mix
+### Dive In: clips cut from a mix
 
 A video per clip, made from the DJ's photo or the camera footage, plus a
 1:1 JPG for SoundCloud.
@@ -74,9 +86,9 @@ appear in the video.
 
 ## If something goes wrong
 
-- **The page says ffmpeg or a font is missing** — see `INSTALL.md`.
-- **The browser can't connect** — the Terminal window was closed. Double-click
-  **run** again.
-- **Anything else** — copy the message and send it to Dom.
+- **The page says ffmpeg or a font is missing**: see `INSTALL.md`.
+- **The page says the app has stopped**: its Terminal window was closed.
+  Double-click **run** again and the page carries on.
+- **Anything else**: copy the message and send it to Dom.
 
-The old Colab notebook still works as a fallback — see `docs/COLAB_GUIDE.md`.
+The old Colab notebook still works as a fallback: see `docs/COLAB_GUIDE.md`.

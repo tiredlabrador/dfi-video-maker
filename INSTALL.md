@@ -2,7 +2,7 @@
 
 You only do this once. After that you just double-click **run** and it opens.
 
-Written for a Mac. Nothing here needs any coding knowledge — it's copy, paste,
+Written for a Mac. Nothing here needs any coding knowledge: it's copy, paste,
 press return.
 
 ---
@@ -25,7 +25,7 @@ press return:
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 ```
 
-It will ask for your Mac password. Typing it shows nothing on screen — that's
+It will ask for your Mac password. Typing it shows nothing on screen: that's
 normal, just type it and press return. It takes a few minutes.
 
 *Already have Homebrew? Skip this.*
@@ -64,7 +64,7 @@ right-click `run` → **Open With** → **Other…** → turn "Enable" to **All
 Applications** → choose **Terminal** → tick **Always Open With**.
 
 A Terminal window appears and the app opens in your browser. **Leave the
-Terminal window open** while you're using it — that window *is* the app. Press
+Terminal window open** while you're using it: that window *is* the app. Press
 **Ctrl + C** in it when you're done.
 
 ---
@@ -87,15 +87,15 @@ app says so at the top of the page if it's missing.
 
 ## When something goes wrong
 
-**"ffmpeg isn't installed"** — go back and do step 3.
+**"ffmpeg isn't installed"**: go back and do step 3.
 
-**The browser says it can't connect** — the Terminal window has probably been
+**The browser says it can't connect**: the Terminal window has probably been
 closed. Double-click `run` again.
 
-**"command not found: git"** — paste `xcode-select --install` and press return,
+**"command not found: git"**: paste `xcode-select --install` and press return,
 accept the prompt, wait for it to finish, then try again.
 
-**Text is in the wrong font** — see *The font* above.
+**Text is in the wrong font**: see *The font* above.
 
-**Anything else** — copy whatever the Terminal window says and send it to Dom.
+**Anything else**: copy whatever the Terminal window says and send it to Dom.
 The error text is the useful bit.

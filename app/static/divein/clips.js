@@ -23,6 +23,8 @@ function currentClip() {
 /** Show the parts of the page this mode uses, and hide the rest. */
 function updateMode() {
   const m = mode();
+  if (m !== state.modeShown) show($('files'), false);   // what was made before isn't of this
+  state.modeShown = m;
   document.body.classList.toggle('mode-clips', m === 'clips');
   document.body.classList.toggle('mode-mix', m === 'mix');
   document.body.classList.toggle('mode-none', m === 'none');
@@ -44,6 +46,8 @@ function updateMode() {
   }
   // In clips mode the footage plays its own sound; with a mix, the mix's.
   $('footage').muted = m !== 'clips';
+  show($('timeline'), m !== 'none');
+  updateActions();
   showLog();
 }
 
@@ -134,6 +138,13 @@ function forgetClips() {
 
 /* ── the strip of clips along the bottom ─────────────────────────── */
 
+/** A long name cut in the middle: camera files differ at the end. */
+function middle(name, most) {
+  if (name.length <= most) return name;
+  const end = Math.floor((most - 1) * 0.6);
+  return `${name.slice(0, most - 1 - end)}…${name.slice(-end)}`;
+}
+
 function thumbURL(i) {
   return `/api/divein/clips/thumb?clips=${encodeURIComponent(state.clips.token)}&video=${i}`;
 }
@@ -146,6 +157,7 @@ function renderClipStrip() {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = `clip-card${i === state.selected ? ' is-selected' : ''}`;
+    b.setAttribute('aria-pressed', String(i === state.selected));
     b.title = clip.name;
     const img = document.createElement('img');
     img.alt = '';
@@ -153,7 +165,7 @@ function renderClipStrip() {
     img.src = thumbURL(i);
     const name = document.createElement('span');
     name.className = 'clip-name';
-    name.textContent = clip.name.replace(/\.(mp4|mov|m4v)$/i, '');
+    name.textContent = middle(clip.name.replace(/\.(mp4|mov|m4v)$/i, ''), 16);
     const len = document.createElement('span');
     len.className = 'clip-len';
     len.textContent = timecode(clip.duration);
@@ -173,7 +185,10 @@ function selectOwnClip(i) {
     state.clipTime = 0;
   }
   closeExact();
-  [...$('clip-cards').children].forEach((c, k) => c.classList.toggle('is-selected', k === i));
+  [...$('clip-cards').children].forEach((c, k) => {
+    c.classList.toggle('is-selected', k === i);
+    c.setAttribute('aria-pressed', String(k === i));
+  });
   $('clip-cards').children[i]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   updateViewer();
   updateScrub();
@@ -190,7 +205,7 @@ function updateScrub() {
   const scrub = $('clip-scrub');
   if (!clip) return;
   scrub.max = String(clip.duration);
-  if (document.activeElement !== scrub || state.playing) scrub.value = String(state.clipTime);
+  if (document.activeElement !== scrub || state.playing || Number(scrub.value) === state.clipTime) setRange(scrub, state.clipTime);
 }
 
 /** Go to `t` seconds into the clip on show. */
@@ -304,7 +319,7 @@ function renderClipsExportList() {
     img.src = thumbURL(i);
     const name = document.createElement('span');
     name.className = 'when';
-    name.textContent = clip.name;
+    name.textContent = middle(clip.name.replace(/\.(mp4|mov|m4v)$/i, ''), 16);
     name.title = clip.name;
     const len = document.createElement('span');
     len.className = 'src';
@@ -319,7 +334,7 @@ function renderClipsExportList() {
   go.disabled = !n || state.busy;
   go.textContent = `Export ${n} clip${n === 1 ? '' : 's'}`;
   go.title = n ? '' : 'Tick at least one clip';
-  if (!state.busy) show($('export-progress'), false);
+  explainExport('');
 }
 
 function wireClips() {

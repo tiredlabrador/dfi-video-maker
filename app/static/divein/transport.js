@@ -36,6 +36,7 @@ function seek(t, { rough = false, reveal = false } = {}) {
 function setPlayIcon() {
   $('play-icon').innerHTML = `<use href="#i-${state.playing ? 'pause' : 'play'}"/>`;
   $('play-btn').title = state.playing ? 'Pause (Space)' : 'Play (Space)';
+  $('play-btn').setAttribute('aria-label', state.playing ? 'Pause' : 'Play');
 }
 
 let playToken = 0;
@@ -281,7 +282,7 @@ function wireRecovery() {
         state.footage = null;
         updateViewer();
         drawTimeline();
-        notify('The footage needs finding again: press Find (is the drive plugged in?).', 'warn');
+        notify('The footage needs finding again: press Look again (is the drive plugged in?).', 'warn');
       }).catch(() => notify('The footage stopped loading. Is the app still running?', 'error'));
       return;
     }

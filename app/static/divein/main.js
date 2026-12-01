@@ -1,20 +1,15 @@
-/* Dive In — wiring everything up when the page opens. */
+/* Dive In: wiring everything up when the page opens. */
 'use strict';
 
 async function loadDefaults() {
-  const status = $('health');
   try {
     const data = await (await fetch('/api/divein/defaults')).json();
     state.defaults = data.defaults;
     $('defaults').textContent = JSON.stringify(data.defaults, null, 2);
-    const missing = Object.entries(data.fonts).filter(([, ok]) => !ok).map(([n]) => n);
-    status.textContent = missing.length ? `Missing ${missing.join(', ')}` : 'Ready';
-    status.className = `status ${missing.length ? 'bad' : 'ok'}`;
+    connection.missing = Object.entries(data.fonts).filter(([, ok]) => !ok).map(([n]) => n);
     prepareDraftSources();
-  } catch {
-    status.textContent = 'Not connected';
-    status.className = 'status bad';
-  }
+  } catch { /* the connection watch says so */ }
+  watchConnection();
 }
 
 function showMotionOptions() {
@@ -33,6 +28,9 @@ document.addEventListener('DOMContentLoaded', () => {
   wireMedia();
   wireExport();
   wireClips();
+  for (const id of ['empty-footage', 'empty-mix']) {
+    $(id).addEventListener('click', () => (id === 'empty-mix' ? $('audio-input').click() : chooseFolder()));
+  }
 
   wireSegment('colour-choice', (v) => { state.colour = v; renderChips(); drawTimeline(); designChanged(0); });
   wireSegment('motion-choice', (v) => { state.motion = v; designChanged(0); });

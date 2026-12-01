@@ -18,7 +18,7 @@ import mimetypes
 import os
 import re
 import shutil
-import socketserver
+import subprocess
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -43,6 +43,16 @@ MAX_UPLOAD_BYTES = 100 * 1024 * 1024      # 100 MB
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024   # a track sent straight to disk: 2GB
 KEEP_TRACKS_BYTES = 2 * 1024 * 1024 * 1024   # tracks kept between runs: a few months' worth
 MAX_OPEN_RANGE = 16 * 1024 * 1024         # most sent for one "to the end" request
+
+
+def app_version() -> str:
+    """Which version of the app is on disk (its git commit), or "" if that can't be told."""
+    try:
+        result = subprocess.run(["git", "-C", REPO_DIR, "rev-parse", "HEAD"],
+                                capture_output=True, text=True, timeout=5)
+        return result.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 def _disposition(kind: str, filename: str) -> str:
@@ -237,6 +247,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 # Changes when the app is restarted: the page's renders are gone then.
                 "run": self.server.run_id,
+                "version": self.server.version,
                 "ffmpeg": shutil.which("ffmpeg") is not None,
                 "ffprobe": shutil.which("ffprobe") is not None,
                 # The brand font is licensed, so it is not in the public repo.
@@ -467,6 +478,9 @@ class _Handler(BaseHTTPRequestHandler):
         cfg = self.server.make_config(preview=bool(payload.get("preview")))
         items = []
         for position, entry in enumerate(raw_items, start=1):
+            # Its place in the list, which isn't its place here if others were left out.
+            if isinstance(entry.get("position"), int) and 1 <= entry["position"] <= 999:
+                position = entry["position"]
             audio_path = self._resolve_token(entry.get("upload_token", ""))
             if audio_path is None:
                 return self._error(
@@ -489,8 +503,7 @@ class _Handler(BaseHTTPRequestHandler):
                 clip_start=(entry.get("clip_start") or "0:00").strip() or "0:00",
                 track=(entry.get("track") or "").strip() or "Untitled",
                 artist=(entry.get("artist") or "").strip(),
-                # Its place in the list, when it's rendered on its own.
-                position=entry["position"] if isinstance(entry.get("position"), int) else None,
+                position=position,
             ))
 
         service = self.server.render_service
@@ -615,6 +628,7 @@ class DFIServer(ThreadingHTTPServer):
                  config_overrides=None):
         super().__init__(address, handler)
         self.run_id = os.urandom(4).hex()
+        self.version = app_version()
         self.jobs = JobStore()
         from app.divein.api import DiveInService, tidy_uploads      # Dive In
         from app.dig import DigService

@@ -287,7 +287,7 @@ def draw_caption(layer: Image.Image, track: str, artist: str,
                  cfg: RenderConfig) -> None:
     """
     Draw the track title and artist bottom-left on `layer`, stacked upwards from
-    the bottom margin: artist on the last line, title (1..max_lines) above it.
+    the bottom margin: artist (1..max_lines), then the title (1..max_lines) above.
     """
     if not cfg.caption:
         return
@@ -308,15 +308,20 @@ def draw_caption(layer: Image.Image, track: str, artist: str,
             draw, track, cfg, max_width, cfg.caption_max_lines, title_size
         )
 
+    # Lines sit as close as the size they end up at, so shrunk ones stay together.
     baseline = cfg.canvas_h - margin
     if artist:
-        artist_font = _fit_font(draw, artist, max_width, cfg, artist_size)
-        _baseline_draw(draw, margin, baseline, artist, artist_font, cfg.caption_colour)
-        baseline -= int(artist_size * 1.45)
+        artist_font, artist_lines = _fit_caption(
+            draw, artist, cfg, max_width, cfg.caption_max_lines, artist_size
+        )
+        for line in reversed(artist_lines):
+            _baseline_draw(draw, margin, baseline, line, artist_font, cfg.caption_colour)
+            baseline -= int(getattr(artist_font, "size", artist_size) * 1.15)
+        baseline -= int(artist_size * 1.45) - int(artist_size * 1.15)
 
     for line in reversed(title_lines):
         _baseline_draw(draw, margin, baseline, line, title_font, cfg.caption_colour)
-        baseline -= int(title_size * 1.15)
+        baseline -= int(getattr(title_font, "size", title_size) * 1.15)
 
 
 def build_static_layer(cfg: RenderConfig, track: str = None,

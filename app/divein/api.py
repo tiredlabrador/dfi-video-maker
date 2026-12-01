@@ -520,7 +520,7 @@ class DiveInService:
         img.save(buffer, "JPEG", quality=88)
         lacking = missing_glyphs(str(d.get("artist", "")) + str(d.get("episode", "")), cfg)
         warning = ("Squid Boy has no letter for: " + " ".join(lacking)
-                   + " — it won't appear.") if lacking else ""
+                   + ": it won't appear.") if lacking else ""
         return buffer.getvalue(), warning
 
     def _layers(self, d: dict) -> bytes:

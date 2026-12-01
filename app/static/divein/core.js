@@ -1,6 +1,7 @@
 /*
- * Dive In — the page. Core: the shared state, small helpers, messages, and
- * remembering settings between visits.
+ * Dive In: the page. Core: the shared state, small helpers, and remembering
+ * settings between visits. (Messages and the like, shared with The Dig, are in
+ * shared.js.)
  *
  * The page is an editor: project on the left, a viewer of whatever moment the
  * playhead is on, style on the right, the timeline along the bottom. Every
@@ -64,44 +65,6 @@ const state = {
 };
 
 /* ── messages ────────────────────────────────────────────────────── */
-
-/**
- * A message at the top right. Errors stay until closed; notes go by
- * themselves. The same message twice just stays up longer.
- */
-function notify(message, kind = 'error', sticky = kind === 'error', action = null) {
-  if (!message) return;
-  const box = $('toasts');
-  let toast = [...box.children].find((t) => t.dataset.text === message);
-  if (toast && action) { toast.remove(); toast = null; }   // a fresh one, with the new action
-  if (!toast) {
-    toast = document.createElement('div');
-    toast.className = `toast ${kind}`;
-    toast.dataset.text = message;
-    toast.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-    const text = document.createElement('p');
-    text.textContent = message;
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.title = 'Close';
-    close.textContent = '×';
-    close.addEventListener('click', () => toast.remove());
-    toast.append(text);
-    if (action) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'toast-action';
-      button.textContent = action.label;
-      button.addEventListener('click', () => { toast.remove(); action.run(); });
-      toast.append(button);
-    }
-    toast.append(close);
-    box.append(toast);
-    while (box.children.length > 4) box.firstChild.remove();
-  }
-  clearTimeout(toast.timer);
-  if (!sticky) toast.timer = setTimeout(() => toast.remove(), 6000);
-}
 
 function setError(message) {
   if (message) notify(message, 'error');
@@ -241,21 +204,4 @@ function restore() {
   setSegment('colour-choice', state.colour);
   setSegment('motion-choice', state.motion);
   try { state.overrides = JSON.parse($('overrides').value || '{}'); } catch { state.overrides = {}; }
-}
-
-/* ── segmented controls ──────────────────────────────────────────── */
-
-function setSegment(id, value) {
-  for (const b of document.querySelectorAll(`#${id} button`)) {
-    b.setAttribute('aria-checked', String(b.dataset.value === value));
-  }
-}
-
-function wireSegment(id, onChange) {
-  document.querySelectorAll(`#${id} button`).forEach((b) =>
-    b.addEventListener('click', () => {
-      if (b.disabled) return;
-      setSegment(id, b.dataset.value);
-      onChange(b.dataset.value);
-    }));
 }

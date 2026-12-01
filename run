@@ -3,7 +3,7 @@
 # Start the DFI Video Maker.
 #
 # Double-click this file, or run ./run in a Terminal. It updates itself from
-# GitHub first, so whatever Dom has pushed is what you get — there is never a
+# GitHub first, so whatever Dom has pushed is what you get: there is never a
 # version to download by hand.
 #
 set -euo pipefail
@@ -62,7 +62,7 @@ if [ -d venv ] && ! venv/bin/python --version >/dev/null 2>&1; then
   rm -rf venv
 fi
 if [ ! -d venv ]; then
-  say "${DIM}First run — setting up. This takes a minute.${OFF}"
+  say "${DIM}First run: setting up. This takes a minute.${OFF}"
   python3 -m venv venv
 fi
 # shellcheck disable=SC1091

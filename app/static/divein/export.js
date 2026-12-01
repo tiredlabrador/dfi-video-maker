@@ -7,19 +7,44 @@
 
 /* ── the export panel ────────────────────────────────────────────── */
 
+function exportOpen() {
+  return $('export-panel').classList.contains('is-open');
+}
+
 function openExport() {
   pause();
   renderExportList();
-  show($('export-panel'), true);
+  const panel = $('export-panel');
+  panel.inert = false;
+  panel.classList.add('is-open');
+  $('export-btn').setAttribute('aria-expanded', 'true');
+  if (!$('export-go').disabled) $('export-go').focus({ preventScroll: true, focusVisible: false });
 }
 
 function closeExport() {
-  show($('export-panel'), false);
+  const panel = $('export-panel');
+  if (!exportOpen()) return;
+  if (panel.contains(document.activeElement)) $('export-btn').focus({ focusVisible: false });
+  panel.classList.remove('is-open');
+  panel.inert = true;
+  $('export-btn').setAttribute('aria-expanded', 'false');
+}
+
+/** The top bar's buttons: only when there's something to make. */
+function updateActions() {
+  const ready = mode() !== 'none' && !(mode() === 'mix' && !state.starts.length);
+  $('preview-btn').disabled = !ready || Boolean(state.busy);
+  $('export-btn').disabled = !ready;
+  const why = mode() === 'none' ? 'Choose some footage first' : 'Add a clip first: double-click the timeline';
+  $('export-btn').title = ready ? '' : why;
+  $('preview-btn').title = ready ? 'Render a few seconds from the playhead, small, with sound and every effect' : why;
+  if (!ready) closeExport();
 }
 
 /** Keep the open panel up to date as clips, the photo or the footage change. */
 function refreshExport() {
-  if (!$('export-panel').hidden) renderExportList();
+  updateActions();
+  if (exportOpen()) renderExportList();
 }
 
 /**
@@ -65,16 +90,22 @@ function renderExportList() {
   const n = state.starts.length;
   go.textContent = `Export ${n} clip${n === 1 ? '' : 's'}`;
   go.title = blocked;
-  if (blocked && !state.busy) { $('progress-text').textContent = blocked; show($('export-progress'), true); show($('progress-fill').parentElement, false); }
-  else if (!state.busy) show($('export-progress'), false);
+  explainExport(blocked);
+}
+
+/** Under the list: why it can't be exported yet. */
+function explainExport(blocked) {
+  $('export-blocked').textContent = blocked;
+  show($('export-blocked'), Boolean(blocked) && !state.busy);
+  if (!state.busy) show($('export-progress'), false);
 }
 
 /* ── running a job ───────────────────────────────────────────────── */
 
 function setBusy(busy) {
   state.busy = busy;
-  $('preview-btn').disabled = busy;
   $('export-go').disabled = busy;
+  updateActions();
 }
 
 /** Ask the server to make something, and follow it until it's done. */
@@ -150,18 +181,21 @@ function startExport() {
   if (own && !chosenClips().length) return;
   show($('files'), false);
   show($('export-progress'), true);
-  show($('progress-fill').parentElement, true);
-  $('progress-fill').style.width = '0%';
+  show($('export-blocked'), false);
+  $('progress-fill').style.transform = 'scaleX(0)';
   $('progress-text').textContent = 'Starting…';
   runJob('export', own ? clipsDesign({ include: chosenClips() })
     : design({ square: Boolean(state.photo) && state.squareWanted }),
     (f, message) => {
-      $('progress-fill').style.width = `${Math.round(f * 100)}%`;
+      $('progress-fill').style.transform = `scaleX(${f})`;
       $('progress-text').textContent = message;
+      document.title = `${Math.round(f * 100)}% · Video Processor`;
     },
     (job, error) => {
-      show($('export-progress'), Boolean(error));
-      if (error) { $('progress-text').textContent = error; setError(error); }
+      show($('export-progress'), false);
+      document.title = 'Video Processor · DFI Video Maker';
+      explainExport(error);
+      if (error) setError(error);
       if (job && job.files && job.files.length) {
         showFiles(job);
         // Straight to Downloads: all of it as one zip, or the one file.
@@ -169,15 +203,6 @@ function startExport() {
         downloadNow(job.zip_url || one.url, job.zip_url ? '' : one.name);
       }
     });
-}
-
-function downloadNow(url, name) {
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;                             // empty: the name the app gives it
-  document.body.append(link);
-  link.click();
-  link.remove();
 }
 
 /* ── the results ─────────────────────────────────────────────────── */
@@ -271,7 +296,7 @@ function showFiles(job) {
 
 function wireExport() {
   $('export-btn').addEventListener('click', () => {
-    if ($('export-panel').hidden) openExport(); else closeExport();
+    if (exportOpen()) closeExport(); else openExport();
   });
   $('export-close').addEventListener('click', closeExport);
   $('export-go').addEventListener('click', startExport);

@@ -82,3 +82,29 @@ def test_one_endless_word_shrinks_rather_than_running_off_the_side():
     gv.draw_caption(layer, "Supercalifragilisticexpialidociousandthensomemore", "A", cfg)
     box = layer.getchannel("A").getbbox()
     assert box[2] <= cfg.canvas_w - cfg.caption_margin + 2
+
+
+def _rows_with_ink(layer):
+    alpha = layer.getchannel("A")
+    return [y for y in range(layer.height)
+            if alpha.crop((0, y, layer.width, y + 1)).getbbox() is not None]
+
+
+def test_a_shrunk_title_keeps_its_lines_together():
+    """Lines are spaced for the size they're drawn at, not the size they started at."""
+    cfg = gv.RenderConfig()
+    layer = _blank(cfg)
+    gv.draw_caption(layer, "An absurdly long track title that never ever ends (somebody's extended "
+                           "warehouse afterhours dub reconstruction) [2026 remaster]", "", cfg)
+    rows = _rows_with_ink(layer)
+    gaps = [b - a for a, b in zip(rows, rows[1:]) if b - a > 1]
+    assert len(gaps) == 1 and gaps[0] < 22
+
+
+def test_a_long_artist_takes_two_lines_before_it_shrinks():
+    cfg = gv.RenderConfig()
+    layer = _blank(cfg)
+    gv.draw_caption(layer, "", "Kerri Chandler, Jerome Sydenham, Dennis Ferrer & Osunlade", cfg)
+    rows = _rows_with_ink(layer)
+    assert len([1 for a, b in zip(rows, rows[1:]) if b - a > 1]) == 1     # two lines
+    assert rows[-1] - rows[0] > 50                                        # at a readable size

@@ -1,9 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-GB">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Video Processor — DFI Video Maker</title>
+<meta name="theme-color" content="#0b0b0c">
+<title>Video Processor · DFI Video Maker</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/divein.css">
 </head>
@@ -24,16 +26,16 @@
 </svg>
 
 <header class="topbar">
-  <div class="brand"><span class="mark">DFI</span> Video Maker</div>
+  <a class="brand" href="/" aria-label="DFI Video Maker"><img src="/static/logo.png" alt="Don’t Fall In" width="171" height="76"></a>
   <nav class="appswitch" aria-label="Video type">
     <a href="/">The Dig</a>
     <a href="/static/divein.html" aria-current="page">Video Processor</a>
   </nav>
   <div class="spacer"></div>
-  <div class="status" id="health" aria-live="polite">Connecting…</div>
+  <div class="status" id="health" role="status" hidden></div>
   <div class="actions">
     <button type="button" class="btn btn--ghost" id="preview-btn" title="Render a few seconds from the playhead, small, with sound and every effect">Preview clip</button>
-    <button type="button" class="btn" id="export-btn">Export</button>
+    <button type="button" class="btn" id="export-btn" aria-expanded="false" aria-controls="export-panel">Export</button>
   </div>
 </header>
 
@@ -45,7 +47,7 @@
       <button type="button" class="filecard" id="footage-drop">
         <span class="thumb"><svg><use href="#i-film"/></svg></span>
         <span class="what"><span class="name" id="footage-label">Choose a folder of clips</span>
-          <span class="sub" id="footage-hint">or drop clips or a folder anywhere</span></span>
+          <span class="sub" id="footage-hint">or drop them anywhere</span></span>
       </button>
       <input type="hidden" id="footage-folder">
       <p class="small muted footage-status" id="footage-status"></p>
@@ -92,20 +94,25 @@
 
   <!-- ══ Viewer: the moment under the playhead ══════════════════════ -->
   <main class="viewer" aria-label="Viewer">
+    <h1 class="sr-only">Video Processor</h1>
     <div class="viewer-head">
-      <div class="clip-title"><strong id="clip-title">No footage yet</strong> <span class="muted small" id="clip-range"></span></div>
+      <div class="clip-title"><strong id="clip-title"></strong> <span class="muted small" id="clip-range"></span></div>
       <div class="spacer"></div>
       <div class="seg" role="radiogroup" aria-label="This clip uses" id="source-seg" hidden>
         <button type="button" role="radio" data-value="video" aria-checked="true"><svg width="14" height="14"><use href="#i-film"/></svg> Footage</button>
         <button type="button" role="radio" data-value="photo" aria-checked="false"><svg width="14" height="14"><use href="#i-photo"/></svg> Photo</button>
       </div>
       <button type="button" class="btn btn--small btn--ghost" id="add-here" hidden><svg><use href="#i-plus"/></svg> Clip here</button>
-      <button type="button" class="icon-btn" id="delete-clip" title="Remove this clip (Delete)" hidden><svg><use href="#i-trash"/></svg></button>
+      <button type="button" class="icon-btn" id="delete-clip" aria-label="Remove this clip" title="Remove this clip (Delete)" hidden><svg><use href="#i-trash"/></svg></button>
     </div>
 
     <div class="viewer-area" id="viewer-area">
       <div class="stage" id="stage">
-        <div class="stage-empty" id="stage-empty"><p id="empty-title">Start with your footage</p><p class="muted" id="empty-text">Drop clips or a folder anywhere on this page, or choose them on the left.</p></div>
+        <div class="stage-empty" id="stage-empty"><p id="empty-title">Drop footage or a mix here</p><p class="muted" id="empty-text"></p>
+          <div class="empty-actions" id="empty-actions" hidden>
+            <button type="button" class="btn" id="empty-footage">Choose footage</button>
+            <button type="button" class="btn btn--ghost" id="empty-mix">Choose a mix</button>
+          </div></div>
         <div class="frame" id="frame" hidden>
           <img id="still" alt="Live preview" draggable="false" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
           <canvas id="draft" hidden></canvas>
@@ -119,7 +126,7 @@
           <img class="footage-graphics" id="footage-graphics" alt="" hidden src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
         </div>
         <video id="player" controls playsinline hidden></video>
-        <div class="exact-bar" id="exact-bar" hidden>Rendered preview <button type="button" class="icon-btn" id="exact-close" title="Back to the live view"><svg><use href="#i-close"/></svg></button></div>
+        <div class="exact-bar" id="exact-bar" hidden>Rendered preview <button type="button" class="icon-btn" id="exact-close" aria-label="Back to the live view" title="Back to the live view"><svg><use href="#i-close"/></svg></button></div>
         <div class="busy" id="busy" hidden></div>
         <div class="frame-tools" id="frame-tools" hidden>
           <span class="small" id="frame-what">Zoom</span>
@@ -133,9 +140,9 @@
     <div class="transport">
       <div class="time"><span id="time-now">0:00</span><span class="muted"> / <span id="time-total">0:00</span></span></div>
       <div class="transport-buttons">
-        <button type="button" class="icon-btn" id="prev-clip" title="Previous clip"><svg><use href="#i-prev"/></svg></button>
-        <button type="button" class="icon-btn icon-btn--round" id="play-btn" title="Play (Space)"><svg id="play-icon"><use href="#i-play"/></svg></button>
-        <button type="button" class="icon-btn" id="next-clip" title="Next clip"><svg><use href="#i-next"/></svg></button>
+        <button type="button" class="icon-btn" id="prev-clip" aria-label="Previous clip" title="Previous clip"><svg><use href="#i-prev"/></svg></button>
+        <button type="button" class="icon-btn icon-btn--round" id="play-btn" aria-label="Play" title="Play (Space)"><svg id="play-icon"><use href="#i-play"/></svg></button>
+        <button type="button" class="icon-btn" id="next-clip" aria-label="Next clip" title="Next clip"><svg><use href="#i-next"/></svg></button>
       </div>
       <div class="seg format-seg" role="radiogroup" aria-label="Format" id="format-choice">
         <button type="button" role="radio" data-value="4:5" aria-checked="true" title="Instagram posts">4:5 video</button>
@@ -171,10 +178,10 @@
       <label class="switch" title="The hazard tape with the series and episode">Tape<input type="checkbox" id="tape-on" checked></label>
       <label class="switch" title="The artist's name, bottom left">Name<input type="checkbox" id="name-on" checked></label>
       <div class="seg swatches" role="radiogroup" aria-label="Colour" id="colour-choice">
-        <button type="button" role="radio" data-value="yellow" aria-checked="true" title="Yellow"><i style="background:#fffe01"></i></button>
-        <button type="button" role="radio" data-value="red" aria-checked="false" title="Red"><i style="background:#ea2020"></i></button>
-        <button type="button" role="radio" data-value="green" aria-checked="false" title="Green"><i style="background:#3dff00"></i></button>
-        <button type="button" role="radio" data-value="white" aria-checked="false" title="White"><i style="background:#ffffff"></i></button>
+        <button type="button" role="radio" data-value="yellow" aria-checked="true" title="Yellow" aria-label="Yellow"><i style="background:#fffe01"></i></button>
+        <button type="button" role="radio" data-value="red" aria-checked="false" title="Red" aria-label="Red"><i style="background:#ea2020"></i></button>
+        <button type="button" role="radio" data-value="green" aria-checked="false" title="Green" aria-label="Green"><i style="background:#3dff00"></i></button>
+        <button type="button" role="radio" data-value="white" aria-checked="false" title="White" aria-label="White"><i style="background:#ffffff"></i></button>
       </div>
       <label class="switch">Rings<input type="checkbox" id="rings-on" checked></label>
       <div class="seg" role="radiogroup" aria-label="The rings move with" id="motion-choice">
@@ -201,11 +208,12 @@
   </aside>
 
   <!-- ══ Export ═════════════════════════════════════════════════════ -->
-  <aside class="export-panel" id="export-panel" hidden aria-label="Export">
+  <aside class="export-panel" id="export-panel" inert aria-label="Export">
     <div class="section-head export-head"><h2>Export</h2>
-      <button type="button" class="icon-btn" id="export-close" title="Close"><svg><use href="#i-close"/></svg></button></div>
+      <button type="button" class="icon-btn" id="export-close" aria-label="Close" title="Close"><svg><use href="#i-close"/></svg></button></div>
     <ol class="export-list" id="export-list"></ol>
     <label class="switch" id="export-square-row">1:1 JPG for SoundCloud<input type="checkbox" id="export-square" checked></label>
+    <p class="export-blocked" id="export-blocked" role="status" hidden></p>
     <button type="button" class="btn export-go" id="export-go">Export</button>
     <div class="export-progress" id="export-progress" hidden>
       <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
@@ -232,19 +240,20 @@
     <span class="small muted hover-read" id="timeline-hover"></span>
     <label class="small muted length">Length <input type="number" class="input" id="clip-seconds" value="25" min="1" max="120" step="1"> s</label>
     <div class="zoom" title="Zoom the timeline (− and =, or pinch)">
-      <button type="button" class="icon-btn" id="zoom-out" aria-label="Zoom out"><svg viewBox="0 0 16 16"><path d="M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <button type="button" class="icon-btn" id="zoom-out" aria-label="Zoom out"><svg viewBox="0 0 16 16" fill="none"><path d="M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
       <input type="range" id="zoom-slider" min="0" max="1000" step="1" value="500" aria-label="Timeline zoom">
       <button type="button" class="icon-btn" id="zoom-in" aria-label="Zoom in"><svg viewBox="0 0 16 16"><path d="M3 8h10M8 3v10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
     </div>
   </div>
-  <canvas id="overview-canvas" title="The whole mix: click to go there"></canvas>
-  <canvas id="closeup-canvas"></canvas>
-  <div class="dock-empty" id="dock-empty">Your clips appear here once they’re chosen.</div>
+  <canvas id="overview-canvas" title="The whole mix: click to go there" role="img" aria-label="The whole mix"></canvas>
+  <canvas id="closeup-canvas" role="img" aria-label="The timeline: left and right arrows move the clip or the playhead, A adds a clip"></canvas>
+  <div class="dock-empty" id="dock-empty">Reading the mix…</div>
   </div>
 </section>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
+<script src="/static/shared.js"></script>
 <script src="/static/divein/core.js"></script>
 <script src="/static/divein/viewer.js"></script>
 <script src="/static/divein/look.js"></script>

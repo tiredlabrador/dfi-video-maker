@@ -136,9 +136,10 @@ const VIDEO_FILE = /\.(mp4|mov|m4v)$/i;
 function showFolder(path) {
   $('footage-folder').value = path || '';
   const parts = (path || '').split('/').filter(Boolean);
-  const where = parts.slice(parts[0] === 'Volumes' ? 1 : 0, -1).join(' › ');
+  const above = parts.slice(parts[0] === 'Volumes' ? 1 : 0, -1);
+  const where = `${above.length > 2 ? '… › ' : ''}${above.slice(-2).join(' › ')}`;   // the nearest folders say most
   $('footage-label').textContent = parts.length ? parts[parts.length - 1] : 'Choose a folder of clips';
-  $('footage-hint').textContent = parts.length ? (where || '/') : 'or drop clips or a folder anywhere';
+  $('footage-hint').textContent = parts.length ? (where || '/') : 'or drop them anywhere';
   $('footage-drop').title = path || 'Click to choose the folder, or drop it anywhere on this page';
   $('footage-drop').classList.toggle('is-set', Boolean(path));
   show($('footage-actions'), Boolean(path));

@@ -95,7 +95,7 @@ function updateHead() {
   const clip = state.audio ? clipAtTime(state.playhead) : -1;
   const len = clipLength();
   if (!state.audio) {
-    setText('clip-title', 'No footage yet');
+    setText('clip-title', '');
     setText('clip-range', '');
   } else if (clip >= 0) {
     const s = state.starts[clip];
@@ -137,9 +137,9 @@ function updateTime() {
 /** When there's nothing to show, say why and what to do, rather than look broken. */
 function explainEmpty(v) {
   show($('stage-empty'), true);
-  let title = 'Start with your footage';
-  let text = 'Drop clips or a folder anywhere on this page, or choose them on the left. '
-    + 'Add a mix too to cut clips from a DJ set.';
+  show($('empty-actions'), mode() === 'none');
+  let title = 'Drop footage or a mix here';
+  let text = 'Clips on their own are each made whole. Add a mix to cut clips from a DJ set.';
   if (mode() === 'clips') {
     title = 'That clip can’t be shown';
     text = 'Is the drive still plugged in? Choose the footage again.';
@@ -281,6 +281,11 @@ function applyFraming(i) {
   Object.assign($('graded').style, { left: `${dx * 100}%`, top: `${dy * 100}%`,
                                      width: `${dw * 100}%`, height: `${dh * 100}%` });
   const out = Boolean(box && box.backdrop);
+  if (out && !copyBehind.on) {
+    copyBehind.loop = {};
+    const loop = copyBehind.loop;
+    requestAnimationFrame(() => backdropLoop(loop));
+  }
   copyBehind.on = out;
   show($('footage-backdrop'), out);
   copyBehind.drawn = '';
@@ -324,7 +329,7 @@ function drawBackdrop(source) {
 
 /** While zoomed out on the plain video: redraw the backdrop on each new frame. */
 function backdropLoop(loop) {
-  if (copyBehind.loop !== loop) return;
+  if (copyBehind.loop !== loop || !copyBehind.on) return;   // filling the frame: nothing to redraw
   const el = $('footage');
   if (copyBehind.on && $('graded').hidden) {
     const key = `${el.currentTime}|${el.readyState}|${state.framedClip}`
@@ -357,9 +362,6 @@ function wireFraming() {
     if (state.framedClip != null && $('stage').classList.contains('is-footage')) applyFraming(state.framedClip);
     updateFrameTools(state.viewing || viewerTarget());
   });
-  copyBehind.loop = {};
-  const loop = copyBehind.loop;
-  requestAnimationFrame(() => backdropLoop(loop));
   let drag = null;
   box.addEventListener('pointerdown', (e) => {
     const v = state.viewing;

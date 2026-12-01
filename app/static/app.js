@@ -1,141 +1,154 @@
 /*
- * The Dig — the page. One list of tracks: a single track is just a list of one.
+ * The Dig: the page. One list of tracks: a single track is just a list of one.
  *
- * Each track shows its artwork (click to replace it), its title and artist,
- * and its waveform with the 25-second clip on it: drag the clip, or click
- * where it should start, and press play to hear it. Preview or render one
- * track or all of them; each row shows its own result.
+ * Each track shows its artwork (as the record it'll be), its title and artist,
+ * and its waveform with the 25-second clip on it. On the right is the video
+ * itself, live: the record, logo and caption are drawn by the engine that
+ * renders, and the sound is cut the way the render cuts it.
  *
  * Talks to the small Python server on this machine: the "upload" is a copy
- * between two folders on your own disk.
+ * between two folders on your own disk. The list is remembered between visits.
  */
-import WaveSurfer from '/static/vendor/wavesurfer-7.12.12/wavesurfer.esm.js';
-import RegionsPlugin from '/static/vendor/wavesurfer-7.12.12/regions.esm.js';
 import Sortable from '/static/vendor/sortablejs-1.15.7/sortable.esm.js';
 
 const CLIP = 25;                          // seconds in every video
+const SESSION = 'dig-session-v1';
 const $ = (id) => document.getElementById(id);
 const show = (el, on) => { el.hidden = !on; };
+const icon = (name) => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
 const state = {
   tracks: [],              // in posting order
   selected: null,
+  playing: null,           // the track whose clip is playing
+  watching: false,         // a rendered video has the stage
   busy: false,
+  job: null,               // {id, ids, preview, whole}: the render under way
   polling: null,
-  artFor: null,            // the track whose artwork is being replaced
-  zip: null,               // {url, made}: the zip, and what the list looked like when it was made
+  artFor: null,            // the track whose artwork is being chosen
 };
 let nextId = 1;
+const known = new Map();                  // every track this visit, by id: removed ones can come back
 
 /* ── small helpers ───────────────────────────────────────────────── */
 
-function notify(message, kind = 'error', sticky = kind === 'error') {
-  if (!message) return;
-  const box = $('toasts');
-  let toast = [...box.children].find((t) => t.dataset.text === message);
-  if (!toast) {
-    toast = document.createElement('div');
-    toast.className = `toast ${kind}`;
-    toast.dataset.text = message;
-    const text = document.createElement('p');
-    text.textContent = message;
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.textContent = '×';
-    close.title = 'Close';
-    close.addEventListener('click', () => toast.remove());
-    toast.append(text, close);
-    box.append(toast);
-  }
-  clearTimeout(toast.timer);
-  if (!sticky) toast.timer = setTimeout(() => toast.remove(), 6000);
-}
-
+/** Seconds as m:ss, with a tenth if there is one. */
 function timecode(seconds) {
-  const s = Math.max(0, Math.round(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const t = Math.round(Math.max(0, seconds) * 10) / 10;
+  const whole = Math.floor(t);
+  const tenth = Math.round((t - whole) * 10);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}${tenth ? `.${tenth}` : ''}`;
 }
 
 function parseTime(text) {
   const parts = String(text || '').trim().split(':').map(Number);
-  if (!parts.length || parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  if (!String(text).trim() || parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
   return parts.reduce((total, n) => total * 60 + n, 0);
 }
 
-async function postForm(path, form) {
-  const response = await fetch(path, { method: 'POST', body: form });
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const query = (params) => new URLSearchParams(params).toString();
+const typing = (el) => el && el.matches && el.matches('input:not([type=range]), textarea');
+
+async function request(path, options) {
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch {
+    throw new Error('The app isn’t answering. Is its Terminal window still open?');
+  }
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error || `Request failed (${response.status}).`);
+  if (!response.ok) throw Object.assign(new Error(payload.error || `That didn’t work (${response.status}).`), { status: response.status });
   return payload;
 }
 
-/* ── health ──────────────────────────────────────────────────────── */
-
-async function checkHealth() {
-  const status = $('health');
-  try {
-    const health = await (await fetch('/api/health')).json();
-    const missing = [];
-    if (!health.ffmpeg || !health.ffprobe) missing.push('ffmpeg');
-    if (!health.brand_font) missing.push('the font');
-    if (!health.overlay) missing.push('the logo overlay');
-    if (!health.fallback_art) missing.push('the fallback artwork');
-    status.textContent = missing.length ? `Missing ${missing.join(', ')}` : 'Ready';
-    status.className = `status ${missing.length ? 'bad' : 'ok'}`;
-    if (missing.length) status.title = 'See INSTALL.md. Videos may not look right.';
-  } catch {
-    status.textContent = 'Not connected';
-    status.className = 'status bad';
-  }
-}
+function announce(text) { $('announce').textContent = text; }
 
 /* ── adding tracks ───────────────────────────────────────────────── */
 
+const isAudio = (f) => (f.type || '').startsWith('audio/') || /\.(mp3|wav|flac|m4a|aiff?|aac|ogg)$/i.test(f.name);
+
+function newTrack(details) {
+  const track = {
+    id: nextId++, name: '', title: '', artist: '', start: 0, duration: 0,
+    token: null, reading: true, problem: '',
+    cover: false, blank: false,           // a cover in the file; and whether it's just the shop's placeholder
+    art: 'dfi', own: null,                // 'cover', 'dfi', or the token of your own image
+    peaks: null, hover: null, result: null, made: '',
+    yours: new Set(),                     // what you've changed: its tags don't overwrite that
+    ...details,
+  };
+  known.set(track.id, track);
+  track.el = buildRow(track);
+  return track;
+}
+
 function addFiles(files) {
-  const audio = [...files].filter((f) => (f.type || '').startsWith('audio/')
-    || /\.(mp3|wav|flac|m4a|aiff?|aac|ogg)$/i.test(f.name));
-  if (!audio.length) { notify('Those aren’t audio files.'); return; }
+  const audio = [...files].filter(isAudio);
+  const others = files.length - audio.length;
+  if (!audio.length) { notify('Those aren’t audio files. MP3, FLAC, WAV, AIFF and M4A all work.'); return; }
+  if (others) notify(`Left out ${plural(others, 'file')} that ${others === 1 ? 'isn’t' : 'aren’t'} audio.`, 'warn');
   for (const file of audio) {
-    const track = {
-      id: nextId++, file, url: URL.createObjectURL(file), name: file.name,
-      title: file.name.replace(/\.[^.]+$/, ''), artist: '', start: 0, duration: 0,
-      token: null, reading: true, problem: '', art: null, override: null, result: null,
-    };
+    const track = newTrack({ name: file.name, title: file.name.replace(/\.[^.]+$/, '') });
     state.tracks.push(track);
-    track.el = buildRow(track);
     $('track-list').append(track.el);
-    inspect(track);
+    fillRow(track);
+    inspect(track, file);
   }
   if (!state.selected) select(state.tracks[0]);
   refresh();
 }
 
-/** Read the track's tags and artwork (and keep a copy on the server to render from). */
-async function inspect(track) {
+/** Give the app a copy of the track, and read its tags, artwork and waveform. */
+async function inspect(track, file) {
   try {
     // Sent as the whole body, straight to disk: a long 24-bit WAV is fine.
-    const response = await fetch('/api/inspect-file', {
-      method: 'POST', body: track.file,
+    const info = await request('/api/inspect-file', {
+      method: 'POST', body: file,
       headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(track.name) },
     });
-    const info = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(info.error || `Request failed (${response.status}).`);
     track.token = info.upload_token;
-    if (info.track) track.title = info.track;
-    if (info.artist) track.artist = info.artist;
     // No tags, but named "Artist - Title": use the name.
     const named = track.name.replace(/\.[^.]+$/, '').match(/^(.+?)\s+[-–]\s+(.+)$/);
-    if (named && !info.artist) { track.artist = named[1].trim(); if (!info.track) track.title = named[2].trim(); }
-    track.duration = info.duration || track.duration;
-    track.art = { preview: info.artwork_preview || '', source: info.artwork_source };
+    const title = info.track || (named && !info.artist ? named[2].trim() : '');
+    const artist = info.artist || (named ? named[1].trim() : '');
+    if (title && !track.yours.has('title')) track.title = title;
+    if (artist && !track.yours.has('artist')) track.artist = artist;
+    track.duration = info.duration || 0;
+    track.cover = info.artwork_source === 'embedded';
+    track.blank = Boolean(info.blank_cover);
+    if (!track.yours.has('art')) track.art = track.cover && !track.blank ? 'cover' : 'dfi';
     if (!info.readable) track.problem = info.error || 'This file couldn’t be read as audio.';
   } catch (error) {
     track.problem = error.message;
   }
   track.reading = false;
-  fillRow(track);
-  if (state.selected === track) showViewer();
+  fillRow(track);                                     // even if removed meanwhile: there's Undo
+  if (state.selected === track) showTrack();
   refresh();
+  saveSession();
+  if (!track.problem) loadWave(track).catch(() => {});
+}
+
+async function loadWave(track) {
+  try {
+    const wave = await request(`/api/dig/peaks?${query({ audio: track.token })}`);
+    track.peaks = wave.peaks;
+    track.duration = wave.duration;
+    setStart(track, track.start, true);               // kept inside the track
+  } catch (error) {
+    if (error.status) {                               // the app answered: it's the track, not the app
+      track.problem = error.message;
+      fillRow(track);
+      refresh();
+    }
+    throw error;
+  }
+}
+
+/** Waveforms that couldn't be fetched while the app was away. */
+function loadMissingWaves() {
+  for (const t of state.tracks) if (t.token && !t.peaks && !t.problem && !t.reading) loadWave(t).catch(() => {});
 }
 
 /* ── a row ───────────────────────────────────────────────────────── */
@@ -145,205 +158,498 @@ function buildRow(track) {
   li.className = 'track';
   li.dataset.id = String(track.id);
   li.innerHTML = `
-    <span class="grip" title="Drag to reorder"><svg><use href="#i-grip"/></svg></span>
-    <span class="num"></span>
-    <button type="button" class="art" title="Replace the artwork"><svg><use href="#i-image"/></svg><span class="swap">Replace</span></button>
+    <button type="button" class="handle" title="Drag to reorder"><span class="num"></span>${icon('grip')}</button>
+    <button type="button" class="art" title="Change the artwork" aria-haspopup="menu"><span class="record-thumb"><img alt=""></span>${icon('image')}</button>
     <div class="fields">
-      <input class="input title" type="text" placeholder="Track title" aria-label="Track title">
-      <input class="input artist" type="text" placeholder="Artist" aria-label="Artist">
+      <input class="title" type="text" placeholder="Add a title" aria-label="Title" spellcheck="false" autocomplete="off">
+      <input class="artist" type="text" placeholder="Add the artist" aria-label="Artist" spellcheck="false" autocomplete="off">
     </div>
-    <button type="button" class="icon-btn remove" title="Remove"><svg><use href="#i-close"/></svg></button>
-    <div class="clip-row">
-      <button type="button" class="icon-btn listen" title="Play the clip (Space)"><svg><use href="#i-play"/></svg></button>
-      <div class="wave" title="Click where the clip should start, or drag it"></div>
-      <input class="input clip-time" type="text" value="0:00" aria-label="Clip start" title="Clip start (m:ss)">
-    </div>
-    <div class="side">
-      <p class="clip-note"></p>
-      <span class="state">Reading…</span>
-      <div class="links"></div>
-      <button type="button" class="btn btn--small btn--ghost mini preview" title="A small, quick version">Preview</button>
-    </div>`;
+    <button type="button" class="icon-btn listen" title="Play the clip (Space)" aria-label="Play the clip">${icon('play')}</button>
+    <div class="wave is-loading" role="slider" tabindex="0" aria-label="Where the clip starts" aria-valuemin="0"><canvas></canvas></div>
+    <input class="input clip-time" type="text" value="0:00" aria-label="Clip start" title="Clip start (m:ss)" autocomplete="off">
+    <div class="side"></div>
+    <button type="button" class="icon-btn remove" title="Remove (Delete)" aria-label="Remove">${icon('close')}</button>
+    <p class="clip-note"></p>`;
   const q = (s) => li.querySelector(s);
-  q('.title').value = track.title;
-  q('.title').addEventListener('input', (e) => { track.title = e.target.value; staleResult(track); });
-  q('.artist').addEventListener('input', (e) => { track.artist = e.target.value; staleResult(track); });
+  for (const field of ['title', 'artist']) {
+    q(`.${field}`).addEventListener('input', (e) => { track[field] = e.target.value; track.yours.add(field); changed(track); });
+    q(`.${field}`).addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur(); });
+  }
   q('.clip-time').addEventListener('change', (e) => {
     const t = parseTime(e.target.value);
-    if (t === null) { notify('Use m:ss for the clip start, like 1:05.'); e.target.value = timecode(track.start); return; }
+    if (t === null) { notify('Type the clip start like 1:05.', 'warn'); e.target.value = timecode(track.start); return; }
     setStart(track, t);
   });
-  q('.art').addEventListener('click', (e) => { e.stopPropagation(); state.artFor = track; $('art-input').click(); });
-  q('.remove').addEventListener('click', (e) => { e.stopPropagation(); removeTrack(track); });
-  q('.preview').addEventListener('click', (e) => { e.stopPropagation(); select(track); render([track], true); });
-  q('.listen').addEventListener('click', (e) => { e.stopPropagation(); select(track); toggleListen(track); });
-  li.addEventListener('pointerdown', () => select(track));
-  buildWave(track, q('.wave'));
+  q('.clip-time').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+  opensArtMenu(q('.art'), () => track);
+  q('.remove').addEventListener('click', () => removeTracks([track]));
+  q('.listen').addEventListener('click', () => { select(track); togglePlay(track); });
+  q('.handle').addEventListener('keydown', (e) => moveByKey(track, e));
+  li.addEventListener('pointerdown', (e) => { if (!e.target.closest('.remove')) select(track); });
+  li.addEventListener('focusin', (e) => { if (!e.target.closest('.remove')) select(track); });
+  wireWave(track, q('.wave'));
   return li;
+}
+
+const artURL = (track, choice = track.art) => `/api/dig/art?${query({ audio: track.token || '', art: choice })}`;
+const ART_NAMES = { cover: 'Track’s cover', dfi: 'DFI artwork' };
+const artName = (choice) => ART_NAMES[choice] || 'Your image';
+
+/** Set an <img>'s picture, only if it changed. */
+function setImage(img, src) {
+  if (img.getAttribute('src') !== src) img.src = src;
 }
 
 function fillRow(track) {
   const q = (s) => track.el.querySelector(s);
-  if (document.activeElement !== q('.title')) q('.title').value = track.title;
-  if (document.activeElement !== q('.artist')) q('.artist').value = track.artist;
-  const art = q('.art');
-  const src = track.override ? track.override.url : (track.art && track.art.preview);
-  art.querySelector('img')?.remove();
-  art.querySelector('.badge')?.remove();
-  if (src) {
-    const img = document.createElement('img');
-    img.alt = '';
-    img.src = src;
-    art.prepend(img);
+  for (const field of ['title', 'artist']) {
+    if (document.activeElement !== q(`.${field}`)) q(`.${field}`).value = track[field];
   }
-  if (track.override) art.insertAdjacentHTML('beforeend', '<span class="badge">YOURS</span>');
-  track.el.classList.toggle('has-problem', Boolean(track.problem));
+  if (track.token && !track.problem) setImage(q('.art img'), artURL(track));
+  q('.art').setAttribute('aria-label', `Artwork: ${artName(track.art)}`);
   if (document.activeElement !== q('.clip-time')) q('.clip-time').value = timecode(track.start);
-  const short = track.duration && track.start + CLIP > track.duration + 0.05;
-  q('.clip-note').textContent = track.problem
-    || (short ? `The track is only ${timecode(track.duration)} long, so this clip will run short.` : '');
-  renderState(track);
-}
-
-function renderState(track) {
-  const label = track.el.querySelector('.state');
-  const links = track.el.querySelector('.links');
-  links.innerHTML = '';
-  const r = track.result;
-  label.className = 'state';
-  if (track.reading) label.textContent = 'Reading…';
-  else if (track.problem) { label.textContent = 'Can’t be used'; label.classList.add('error'); }
-  else if (!r) label.textContent = '';
-  else if (r.status === 'pending') label.textContent = r.running ? 'Rendering…' : 'Waiting';
-  else if (r.status === 'error') { label.textContent = 'Failed'; label.classList.add('error'); label.title = r.error || ''; }
-  else if (r.status === 'done') {
-    const stale = isStale(track);
-    label.textContent = stale ? 'Changed: render again' : (r.preview ? 'Preview ready' : 'Rendered ✓');
-    if (stale) label.classList.add('error');
-    else if (!r.preview) label.classList.add('done');
-    const watch = document.createElement('button');
-    watch.type = 'button';
-    watch.textContent = 'Watch';
-    watch.addEventListener('click', (e) => { e.stopPropagation(); select(track); playResult(track); });
-    const download = document.createElement('a');
-    download.href = r.download_url;
-    download.download = r.filename || 'video.mp4';
-    download.textContent = 'Download';
-    links.append(watch, download);
+  const wave = q('.wave');
+  wave.setAttribute('aria-valuemax', String(Math.max(0, Math.floor(track.duration - CLIP))));
+  wave.setAttribute('aria-valuenow', String(Math.round(track.start)));
+  wave.setAttribute('aria-valuetext', timecode(track.start));
+  for (const el of [q('.listen'), wave, q('.clip-time'), q('.art')]) {
+    el.toggleAttribute(el === wave ? 'aria-disabled' : 'disabled', Boolean(track.problem) || track.reading);
   }
-  track.el.querySelector('.preview').disabled = state.busy || track.reading || Boolean(track.problem);
+  wave.classList.toggle('is-loading', !track.peaks && !track.problem);
+  track.el.classList.toggle('has-problem', Boolean(track.problem));
+  const note = q('.clip-note');
+  const short = track.duration && track.duration < CLIP - 0.05;
+  const failed = track.result && track.result.status === 'error' ? track.result.error : '';
+  note.className = `clip-note${track.problem || failed ? ' error' : short ? ' warn' : ''}`;
+  note.textContent = track.problem || failed
+    || (short ? `The track is only ${timecode(track.duration)} long, so the sound will stop before the video does.` : '')
+    || (track.blank && track.art === 'dfi' ? 'Its cover is Beatport’s blank one, so it has the DFI artwork.' : '');
+  renderSide(track);
 }
 
-/**
- * What a render is made from: the details, the clip, the artwork and (for the
- * real thing, whose file name carries it) the number in the list.
- */
-function madeFrom(track, preview) {
-  const position = preview ? 0 : state.tracks.indexOf(track) + 1;
-  return JSON.stringify([track.title.trim(), track.artist.trim(), Math.round(track.start),
-                         track.override ? track.override.token : '', position]);
+/** The right-hand end of a row: how its video is getting on, and what you can do. */
+function renderSide(track) {
+  const side = track.el.querySelector('.side');
+  const r = track.result;
+  const stale = isStale(track);
+  let label = '';
+  if (track.reading) label = '<span class="state">Reading…</span>';
+  else if (track.problem) label = '<span class="state error">Can’t be used</span>';
+  else if (r && r.status === 'pending') label = `<span class="state${r.running ? ' running' : ''}">${r.running ? 'Rendering' : 'Waiting'}</span>`;
+  else if (r && r.status === 'error') label = '<span class="state error">Failed</span>';
+  else if (stale) label = '<span class="state changed">Changed</span>';
+  else if (r && r.status === 'done') label = r.preview ? '<span class="state">Preview</span>' : `<span class="state done">${icon('check')}<span class="sr-only">Rendered</span></span>`;
+  const idle = !track.reading && !track.problem && !(r && r.status === 'pending');
+  const ready = r && r.status === 'done' && !stale;
+  const key = `${label}|${idle}|${ready}|${state.busy}|${ready && r.download_url}|${indexOf(track)}`;
+  if (side.dataset.key === key) return;               // rebuilding it would lose the keyboard's place
+  side.dataset.key = key;
+  side.innerHTML = label;
+  if (ready) {
+    const watch = button('Watch the video', 'film', () => { select(track); watchResult(track); });
+    const download = document.createElement('a');
+    download.className = 'icon-btn';
+    download.title = 'Download';
+    download.setAttribute('aria-label', `Download ${track.title || 'the video'}`);
+    download.innerHTML = icon('download');
+    guard(download, () => fileURL(track), () => [track]);
+    side.append(watch, download);
+  }
+  if (idle && (!ready || r.preview)) {
+    const one = document.createElement('button');
+    one.type = 'button';
+    one.className = `btn btn--small btn--ghost render-one${r ? ' is-needed' : ''}`;
+    one.textContent = 'Render';
+    one.title = 'Render just this track';
+    one.disabled = state.busy;
+    one.addEventListener('click', () => render([track], false));
+    side.append(one);
+  }
 }
 
-/** Has the track changed (or moved) since its video was made? */
+function button(title, name, onClick) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'icon-btn';
+  b.title = title;
+  b.setAttribute('aria-label', title);
+  b.innerHTML = icon(name);
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+/** What a video is made from. If that's changed since, it's out of date. */
+function madeFrom(track) {
+  return JSON.stringify([track.title.trim(), track.artist.trim(), track.start, track.art]);
+}
+
 function isStale(track) {
   const r = track.result;
-  return Boolean(r && r.status === 'done' && track.made && madeFrom(track, r.preview) !== track.made);
+  return Boolean(r && r.status === 'done' && track.made && madeFrom(track) !== track.made);
 }
 
-/** The whole list as it stands: what a "Download all" zip must still match. */
-function listKey() {
-  return JSON.stringify(state.tracks.map((t) => [t.id, madeFrom(t, false)]));
+const isFinished = (t) => Boolean(t.result && t.result.status === 'done' && !t.result.preview && !isStale(t));
+const indexOf = (track) => state.tracks.indexOf(track);
+const usable = () => state.tracks.filter((t) => !t.problem);
+
+/** Something about a track changed: show it, and that its video may be out of date. */
+function changed(track) {
+  if (state.selected === track) {
+    stopWatching();
+    scheduleLayer();
+  }
+  fillRow(track);
+  refreshHead();
+  if (state.selected === track) showAbout();
+  saveSession();
 }
 
-/** Something about a track changed: its result may be out of date now. */
-function staleResult(track) {
-  renderState(track);
-  show($('zip-download'), Boolean(state.zip) && state.zip.made === listKey());
-}
-
-function removeTrack(track) {
-  if (track.ws) track.ws.destroy();
-  URL.revokeObjectURL(track.url);
-  track.el.remove();
-  state.tracks = state.tracks.filter((t) => t !== track);
-  if (state.selected === track) select(state.tracks[0] || null);
+function removeTracks(tracks) {
+  const before = [...state.tracks];
+  const at = Math.min(...tracks.map(indexOf));
+  if (tracks.includes(state.playing)) pause();
+  for (const t of tracks) t.el.remove();
+  state.tracks = state.tracks.filter((t) => !tracks.includes(t));
+  if (tracks.includes(state.selected)) select(state.tracks[Math.min(at, state.tracks.length - 1)] || null);
   refresh();
+  saveSession();
+  const what = tracks.length === 1 ? `“${tracks[0].title || tracks[0].name}” removed.` : `${plural(tracks.length, 'track')} removed.`;
+  notify(what, 'ok', false, { label: 'Undo', run: () => {
+    // Each back beside its old neighbours, wherever they are now.
+    for (const t of [...before].reverse().filter((each) => tracks.includes(each))) {
+      const was = before.indexOf(t);
+      const next = before.slice(was + 1).find((n) => state.tracks.includes(n));
+      const previous = before.slice(0, was).reverse().find((n) => state.tracks.includes(n));
+      const to = next ? indexOf(next) : previous ? indexOf(previous) + 1 : state.tracks.length;
+      state.tracks.splice(to, 0, t);
+      if (t.result && t.result.status === 'pending' && !(state.job && state.job.ids.includes(t.id))) t.result = null;
+    }
+    $('track-list').append(...state.tracks.map((t) => t.el));
+    for (const t of tracks) { fillRow(t); drawWave(t); }
+    select(tracks[0]);
+    refresh();
+    loadMissingWaves();
+    saveSession();
+  } });
 }
 
 /* ── the waveform and the clip on it ─────────────────────────────── */
 
-function buildWave(track, container) {
-  const ws = WaveSurfer.create({
-    container, url: track.url, height: 40, normalize: true,
-    waveColor: '#55555c', progressColor: '#55555c', cursorColor: '#ffffff', cursorWidth: 1,
-    barWidth: 2, barGap: 1, barRadius: 1, dragToSeek: false,
-  });
-  const regions = ws.registerPlugin(RegionsPlugin.create());
-  track.ws = ws;
-  ws.on('decode', (seconds) => {
-    track.duration = track.duration || seconds;
-    const length = Math.min(CLIP, seconds);
-    track.region = regions.addRegion({
-      start: track.start, end: track.start + length, minLength: length, maxLength: length,
-      color: 'rgba(255, 225, 77, 0.28)', drag: true, resize: false,
-    });
-    track.region.on('update-end', () => setStart(track, track.region.start));
-    fillRow(track);
-  });
-  // Click anywhere on the waveform: the clip starts there.
-  ws.on('interaction', (t) => setStart(track, t));
-  ws.on('finish', () => setListenIcon(track, false));
-  ws.on('pause', () => setListenIcon(track, false));
-  ws.on('play', () => setListenIcon(track, true));
-  ws.on('error', () => { /* the waveform is a nicety: the render doesn't need it */ });
-}
+const WAVE = { rest: '#4b4b53', clip: '#ffe14d', played: '#fff8d6' };
 
-function setStart(track, t) {
-  const latest = Math.max(0, (track.duration || t + CLIP) - CLIP);
-  track.start = Math.round(Math.max(0, Math.min(t, latest)));
-  if (track.region) {                    // the box shows exactly what will be rendered
-    const length = Math.min(CLIP, track.duration || CLIP);
-    track.region.setOptions({ start: track.start, end: track.start + length });
+function drawWave(track) {
+  const canvas = track.el.querySelector('canvas');
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!track.peaks || !w) return;
+  const ratio = window.devicePixelRatio || 1;
+  const pw = Math.round(w * ratio), ph = Math.round(h * ratio);
+  if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const xOf = (t) => t / track.duration * w;
+  const a = xOf(track.start), b = xOf(Math.min(track.duration, track.start + CLIP));
+  const head = state.playing === track ? xOf(track.start + player().currentTime) : a;
+  ctx.fillStyle = 'rgba(255, 225, 77, .14)';
+  ctx.fillRect(a, 0, Math.max(2, b - a), h);
+  const n = track.peaks.length, mid = h / 2;
+  for (let x = 0; x < w; x += 1) {
+    const i0 = Math.floor(x / w * n), i1 = Math.max(i0 + 1, Math.floor((x + 1) / w * n));
+    let v = 0;
+    for (let i = i0; i < i1 && i < n; i++) v = Math.max(v, track.peaks[i]);
+    const bar = Math.max(1, v ** 1.4 * (h - 8));      // a little steeper: breaks and drops stand out
+    const within = x + 0.5 >= a && x < b;
+    ctx.fillStyle = within ? (x < head ? WAVE.played : WAVE.clip) : WAVE.rest;
+    ctx.fillRect(x, mid - bar / 2, 1, bar);
   }
-  if (track.ws && track.ws.isPlaying()) track.region?.play(true);
-  staleResult(track);
-  fillRow(track);
+  ctx.fillStyle = WAVE.clip;
+  ctx.fillRect(a, 0, 2, h);
+  if (state.playing === track) {
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(Math.round(head), 0, 1.5, h);
+  }
+  if (track.hover !== null) {                         // where you're pointing
+    const x = xOf(track.hover), text = timecode(track.hover);
+    ctx.fillStyle = 'rgba(255,255,255,.6)';
+    ctx.fillRect(Math.round(x), 0, 1, h);
+    ctx.font = '600 11px -apple-system, sans-serif';
+    const tw = ctx.measureText(text).width + 8;
+    const tx = x + tw + 4 > w ? x - tw - 3 : x + 4;
+    ctx.fillStyle = 'rgba(11,11,12,.85)';
+    ctx.beginPath(); ctx.roundRect(tx, 2, tw, 16, 4); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.fillText(text, tx + 4, 14);
+  }
 }
 
-function setListenIcon(track, playing) {
-  const use = track.el.querySelector('.listen use');
-  use.setAttribute('href', playing ? '#i-pause' : '#i-play');
+function wireWave(track, el) {
+  const timeAt = (e) => {
+    const box = el.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (e.clientX - box.left) / box.width)) * track.duration;
+  };
+  const inClip = (t) => t >= track.start && t <= track.start + CLIP;
+  let grab = null;
+  el.addEventListener('pointerdown', (e) => {
+    if (!track.peaks || e.button) return;
+    const t = timeAt(e);
+    // On the clip: drag it from where you hold it. Off it: it starts where you click.
+    grab = inClip(t) ? t - track.start : 0;
+    if (!inClip(t)) setStart(track, Math.round(t));
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('is-dragging');
+    track.hover = null;
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!track.peaks) return;
+    const t = timeAt(e);
+    if (grab !== null) { setStart(track, Math.round(t - grab)); return; }
+    el.classList.toggle('is-over-clip', inClip(t));
+    track.hover = inClip(t) ? null : Math.round(t);
+    drawWave(track);
+  });
+  const end = () => { grab = null; el.classList.remove('is-dragging'); };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('pointerleave', () => { track.hover = null; drawWave(track); });
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Home' || e.key === 'End') {
+      e.preventDefault();
+      setStart(track, e.key === 'Home' ? 0 : track.duration);
+    }
+  });
 }
 
-function toggleListen(track) {
-  if (!track.ws) return;
-  for (const other of state.tracks) if (other !== track && other.ws?.isPlaying()) other.ws.pause();
-  if (track.ws.isPlaying()) { track.ws.pause(); return; }
-  $('player').pause();                    // one sound at a time
-  if (track.region) track.region.play(true); else track.ws.play(track.start);
+/** Move the clip. `quiet`: not a change of yours, just keeping it in range. */
+function setStart(track, t, quiet = false) {
+  const latest = track.duration ? Math.max(0, track.duration - CLIP) : t;
+  const start = Math.round(Math.max(0, Math.min(t, latest)) * 10) / 10;
+  const moved = start !== track.start;
+  track.start = start;
+  if (quiet) fillRow(track); else if (moved) changed(track);
+  drawWave(track);
+  if (moved || quiet) {
+    if (state.playing === track) replaySoon();
+    else if (state.selected === track) cueSoon();
+  }
 }
 
-/* ── order and numbers ───────────────────────────────────────────── */
+/* ── hearing the clip ────────────────────────────────────────────── */
+
+const listen = new Audio();
+listen.preload = 'auto';
+const player = () => listen;
+let cueTimer = null;
+let frame = 0;
+
+const clipURL = (track) => `/api/dig/clip?${query({ audio: track.token, start: track.start })}`;
+
+/** Have the selected track's clip ready, so it plays the moment you ask. */
+function cue(track) {
+  if (!track || !track.token || track.problem || track.reading) return;
+  const url = clipURL(track);
+  if (listen.getAttribute('src') !== url) listen.src = url;
+}
+
+function cueSoon() {
+  clearTimeout(cueTimer);
+  cueTimer = setTimeout(() => { if (!state.playing) { cue(state.selected); showDeck(); } }, 250);
+}
+
+function replaySoon() {
+  clearTimeout(cueTimer);
+  cueTimer = setTimeout(() => {
+    if (!state.playing) return;
+    cue(state.playing);
+    listen.play().catch((error) => { if (error.name !== 'AbortError') pause(); });
+  }, 160);
+}
+
+function play(track) {
+  if (!track || !track.token || track.problem || track.reading) return;
+  stopWatching();
+  const was = state.playing;
+  state.playing = track;
+  cue(track);
+  if (was && was !== track) paintPlaying(was);
+  paintPlaying(track);
+  listen.play().catch((error) => {
+    if (error.name === 'AbortError') return;          // moved on to another
+    pause();
+    notify('That clip couldn’t be played. Is the app still running?');
+  });
+  cancelAnimationFrame(frame);
+  frame = requestAnimationFrame(tick);
+}
+
+function pause() {
+  listen.pause();
+  const track = state.playing;
+  state.playing = null;
+  cancelAnimationFrame(frame);
+  if (track) paintPlaying(track);
+}
+
+function togglePlay(track = state.selected) {
+  if (state.watching) {                               // a rendered video: play or pause that
+    const video = $('player');
+    if (video.paused) video.play().catch(() => {}); else video.pause();
+    return;
+  }
+  if (state.playing && state.playing === track) pause(); else play(track);
+}
+
+function tick() {
+  if (!state.playing) return;
+  drawWave(state.playing);
+  showDeck();
+  frame = requestAnimationFrame(tick);
+}
+
+function paintPlaying(track) {
+  const on = state.playing === track;
+  track.el.classList.toggle('is-playing', on);
+  const b = track.el.querySelector('.listen');
+  b.querySelector('use').setAttribute('href', on ? '#i-pause' : '#i-play');
+  b.setAttribute('aria-label', on ? 'Pause' : 'Play the clip');
+  drawWave(track);
+  showDeck();
+}
+
+function showDeck() {
+  const track = state.selected;
+  const on = Boolean(track) && state.playing === track;
+  $('stage').classList.toggle('is-turning', on && !listen.paused);
+  const b = $('play-btn');
+  b.querySelector('use').setAttribute('href', on ? '#i-pause' : '#i-play');
+  b.setAttribute('aria-label', on ? 'Pause' : 'Play');
+  if (!track) return;
+  b.disabled = Boolean(track.problem) || track.reading;
+  const length = Math.min(CLIP, track.duration ? track.duration - track.start : CLIP);
+  const mine = !state.playing || on;                  // the sound loaded is this track's
+  const at = mine ? Math.min(length, listen.currentTime || 0) : 0;
+  const scrub = $('deck-scrub');
+  scrub.max = String(length);
+  setRange(scrub, at);
+  $('deck-now').textContent = timecode(Math.floor(at));
+  $('deck-total').textContent = timecode(Math.round(length));
+  $('prev-track').disabled = indexOf(track) === 0;
+  $('next-track').disabled = indexOf(track) === state.tracks.length - 1;
+}
+
+function wireListening() {
+  listen.addEventListener('ended', () => { pause(); listen.currentTime = 0; showDeck(); });
+  listen.addEventListener('playing', showDeck);
+  listen.addEventListener('loadedmetadata', showDeck);
+  $('play-btn').addEventListener('click', () => { stopWatching(); togglePlay(); });
+  $('prev-track').addEventListener('click', () => step(-1));
+  $('next-track').addEventListener('click', () => step(1));
+  $('deck-scrub').addEventListener('input', (e) => {
+    stopWatching();
+    if (state.playing && state.playing !== state.selected) pause();
+    cue(state.selected);
+    listen.currentTime = Number(e.target.value);
+    showDeck();
+    if (state.selected) drawWave(state.selected);
+  });
+}
+
+/* ── the list ────────────────────────────────────────────────────── */
 
 function refresh() {
-  state.tracks.forEach((t, i) => { t.el.querySelector('.num').textContent = String(i + 1).padStart(2, '0'); });
+  state.tracks.forEach((t, i) => {
+    const n = String(i + 1).padStart(2, '0');
+    t.el.querySelector('.num').textContent = n;
+    t.el.querySelector('.handle').setAttribute('aria-label', `${n}, track ${i + 1} of ${state.tracks.length}. Up and down arrows move it.`);
+    renderSide(t);
+  });
   const n = state.tracks.length;
-  $('tracks-count').textContent = n ? `${n} track${n === 1 ? '' : 's'}` : 'Tracks';
+  show($('tracks-head'), n > 0);
   show($('tracks-empty'), n === 0);
   show($('tracks-hint'), n > 1);
-  $('render-all').textContent = n > 1 ? `Render ${n}` : 'Render';
-  $('preview-all').textContent = n > 1 ? 'Preview all' : 'Preview';
-  const ready = n > 0 && state.tracks.every((t) => !t.reading && !t.problem) && !state.busy;
-  $('render-all').disabled = !ready;
+  $('tracks-count').textContent = plural(n, 'track');
+  refreshHead();
+  showDeck();
+}
+
+/** The buttons that act on the whole list. */
+function refreshHead() {
+  const able = usable().length;
+  const ready = able > 0 && state.tracks.every((t) => !t.reading) && !state.busy;
+  const go = $('render-all');
+  if (!state.busy) go.textContent = able > 1 ? `Render ${able}` : 'Render';
+  go.disabled = !ready;
+  $('preview-all').textContent = able > 1 ? 'Preview all' : 'Preview';
   $('preview-all').disabled = !ready;
-  for (const t of state.tracks) renderState(t);
-  show($('zip-download'), Boolean(state.zip) && state.zip.made === listKey());
+  const left = state.tracks.length - able;
+  go.title = left ? `${plural(left, 'track')} can’t be used and will be left out` : '';
+  $('clear-tracks').disabled = state.busy;
+  const made = finished().length;
+  const all = able > 0 && made === able;
+  go.classList.toggle('btn--ghost', all);             // nothing left to render: downloading comes first
+  const zip = $('zip-download');
+  show(zip, made > 1 && !state.busy);
+  zip.classList.toggle('btn--ghost', !all);
+  zip.querySelector('span').textContent = all ? 'Download all' : `Download ${made}`;
+  if (made > 1) zip.href = zipURL();
+}
+
+const finished = () => state.tracks.filter(isFinished);
+
+const fileURL = (track) => `${track.result.download_url}?n=${indexOf(track) + 1}`;
+const zipURL = () => `/api/dig/zip?files=${finished().map((t) => `${t.result.job}:${t.result.index}:${indexOf(t) + 1}`).join(',')}`;
+
+/**
+ * Follow a download link only once the file is known to be there: the app
+ * forgets its renders when it's restarted, and the browser would save the
+ * app's "gone" message as the video.
+ */
+function guard(link, url, tracks) {
+  link.href = url();
+  link.setAttribute('download', '');
+  link.addEventListener('click', async (e) => {
+    e.preventDefault();
+    try {
+      await Promise.all([...new Set(tracks().map((t) => t.result.job))].map((id) => request(`/api/jobs/${id}`)));
+      downloadNow(url());
+    } catch (error) {
+      if (error.status === 404) forgetRenders();
+      if (error.status === 404) notify('Those videos are gone: the app was restarted since they were made. Render again.', 'warn');
+      else if (connection.up) notify(error.message);
+    }
+  });
 }
 
 function reorderFromList() {
   const order = [...$('track-list').children].map((li) => Number(li.dataset.id));
   state.tracks.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-  refresh();                             // renders and the zip notice if their numbers changed
+  refresh();
+  saveSession();
+}
+
+/** The number, focused: arrows move the track up and down the list. */
+function moveByKey(track, e) {
+  const by = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+  if (!by) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const from = indexOf(track), to = from + by;
+  if (to < 0 || to >= state.tracks.length) return;
+  state.tracks.splice(to, 0, ...state.tracks.splice(from, 1));
+  const list = $('track-list');
+  list.insertBefore(track.el, list.children[by > 0 ? to + 1 : to] || null);
+  track.el.querySelector('.handle').focus();
+  refresh();
+  saveSession();
+  announce(`Moved to ${to + 1} of ${state.tracks.length}`);
+}
+
+function step(by) {
+  const next = state.tracks[indexOf(state.selected) + by];
+  if (!next) return;
+  const on = Boolean(state.playing);
+  select(next);
+  next.el.scrollIntoView({ block: 'nearest' });
+  if (on) play(next);
 }
 
 /* ── the viewer ──────────────────────────────────────────────────── */
@@ -352,99 +658,231 @@ function select(track) {
   if (state.selected === track) return;
   state.selected = track;
   for (const t of state.tracks) t.el.classList.toggle('is-selected', t === track);
-  showViewer();
+  stopWatching();
+  showTrack();
+  saveSession();
 }
 
-function showViewer() {
+/** Show the selected track as its video will be (or, with none, what one looks like). */
+function showTrack() {
   const track = state.selected;
-  const player = $('player');
-  if (!track) {
-    show($('stage-empty'), true); show($('stage-art'), false); show(player, false); show($('info'), false);
-    return;
+  show($('deck'), Boolean(track));
+  show($('about'), Boolean(track));
+  scheduleLayer(0);
+  if (!track || (track.token && !track.problem)) {
+    setImage($('disc'), `/api/dig/disc?${query(track ? { audio: track.token, art: track.art } : { art: 'dfi' })}`);
+    show($('disc'), true);
   }
-  show($('info'), true);
-  $('info-title').textContent = `${track.title || 'Untitled'}${track.artist ? ` — ${track.artist}` : ''}`;
-  $('info-art').textContent = track.override ? 'Artwork: your image.'
-    : ({ embedded: 'Artwork: the track’s own cover.', fallback: 'Artwork: the DFI label design (the track has none).',
-         none: 'No artwork found.' }[track.art?.source] || '');
-  const r = track.result;
-  if (r && r.status === 'done') {
-    playResult(track, false);
-  } else {
-    player.pause();
-    show(player, false);
-    const src = track.override ? track.override.url : track.art?.preview;
-    show($('stage-empty'), !src);
-    show($('stage-art'), Boolean(src));
-    if (src) $('art-preview').src = src;
-    $('facts').innerHTML = '';
-    show($('download'), false);
-  }
+  if (!track) return;
+  if (!state.playing) cueSoon();
+  showDeck();
+  showAbout();
 }
 
-function playResult(track, autoplay = true) {
+let layerTimer = null;
+let layerSeq = 0;
+
+/** Redraw the logo and caption, a moment after you stop typing. */
+function scheduleLayer(delay = 120) {
+  clearTimeout(layerTimer);
+  layerTimer = setTimeout(refreshLayer, delay);
+}
+
+async function refreshLayer() {
+  const track = state.selected;
+  const seq = ++layerSeq;
+  const words = track ? { track: track.title.trim() || 'Untitled', artist: track.artist.trim() }
+    : { track: 'Track title', artist: 'Artist' };
+  const response = await fetch(`/api/dig/layer?${query(words)}`).catch(() => null);
+  if (!response || !response.ok || seq !== layerSeq) return;
+  const missing = decodeURIComponent(response.headers.get('X-Dig-Missing') || '');
+  const url = URL.createObjectURL(await response.blob());
+  const img = $('layer');
+  const old = img.src;
+  img.src = url;
+  show(img, true);
+  if (old.startsWith('blob:')) URL.revokeObjectURL(old);
+  const note = $('viewer-note');
+  note.textContent = missing && track
+    ? `The DFI font has no ${[...missing].join(' ')}, so ${missing.length === 1 ? 'it' : 'they'} won’t appear in the video.` : '';
+  show(note, Boolean(note.textContent));
+}
+
+/** Below the stage: the artwork, and the finished video if there is one. */
+function showAbout() {
+  const track = state.selected;
+  if (!track) return;
+  $('art-choice').disabled = Boolean(track.problem) || track.reading;
+  if (track.token && !track.problem) setImage($('art-choice-img'), artURL(track));
+  $('art-choice-name').textContent = track.reading ? 'Reading…' : artName(track.art);
+  const made = $('made');
   const r = track.result;
-  if (!r || r.status !== 'done') return;
-  const player = $('player');
-  for (const t of state.tracks) if (t.ws?.isPlaying()) t.ws.pause();   // one sound at a time
-  if (!player.src.endsWith(r.download_url)) player.src = r.download_url;
-  show($('stage-empty'), false);
-  show($('stage-art'), false);
-  show(player, true);
-  if (autoplay) player.play().catch(() => {});
-  showFacts(r);
+  const on = Boolean(r && r.status === 'done' && !isStale(track));
+  show(made, on);
+  made.innerHTML = '';
+  if (!on) return;
+  const wrong = r.preview ? [] : problemsWith(r.probe || {}, track);
+  made.classList.toggle('is-wrong', wrong.length > 0);
+  const facts = document.createElement('span');
+  facts.className = 'grow';
+  const p = r.probe || {};
+  facts.innerHTML = wrong.length ? '' : icon('check');
+  facts.append(wrong.length ? `Check this one: ${wrong.join(', ')}`
+    : `${p.width}×${p.height}, ${Math.round((p.duration || 0) * 10) / 10}s, ${((p.size_bytes || 0) / 1048576).toFixed(1)} MB`);
+  const watch = document.createElement('button');
+  watch.type = 'button';
+  watch.className = 'btn btn--small btn--ghost';
+  watch.textContent = 'Watch';
+  watch.addEventListener('click', () => watchResult(track));
+  const download = document.createElement('a');
+  download.className = 'btn btn--small btn--ghost';
+  download.textContent = 'Download';
+  guard(download, () => fileURL(track), () => [track]);
+  made.append(facts, watch, download);
 }
 
 /** What was made, checked against what it should be ("it rendered" isn't "it's right"). */
-function showFacts(r) {
-  const p = r.probe || {};
-  const facts = {
-    Size: `${p.width}×${p.height}`,
-    Length: `${(p.duration || 0).toFixed(2)} s`,
-    Video: `${p.video_codec} (${p.pix_fmt})`,
-    Audio: `${p.audio_codec}, ${p.channels} ch`,
-    'File size': `${((p.size_bytes || 0) / 1048576).toFixed(1)} MB`,
-  };
-  const checks = r.preview ? {} : {
-    Size: p.width === 1080 && p.height === 1350,
-    Length: Math.abs((p.duration || 0) - CLIP) <= 0.05,
-    Video: p.video_codec === 'h264' && p.pix_fmt === 'yuv420p',
-    Audio: p.audio_codec === 'aac' && p.channels === 2,
-  };
-  const list = $('facts');
-  list.innerHTML = '';
-  for (const [label, value] of Object.entries(facts)) {
-    const dt = document.createElement('dt');
-    dt.textContent = label;
-    const dd = document.createElement('dd');
-    dd.textContent = value;
-    if (label in checks) dd.className = checks[label] ? 'pass' : 'fail';
-    list.append(dt, dd);
-  }
-  const download = $('download');
-  download.href = r.download_url;
-  download.download = r.filename || 'video.mp4';
-  download.textContent = r.preview ? 'Download the preview' : 'Download the MP4';
-  show(download, true);
+function problemsWith(p) {
+  return [
+    [p.width === 1080 && p.height === 1350, `it’s ${p.width}×${p.height}`],
+    [Math.abs((p.duration || 0) - CLIP) <= 0.05, `it’s ${(p.duration || 0).toFixed(2)}s long`],
+    [p.video_codec === 'h264' && p.pix_fmt === 'yuv420p', `the video is ${p.video_codec}`],
+    [p.audio_codec === 'aac' && p.channels === 2, `the sound is ${p.audio_codec || 'missing'}`],
+  ].filter(([right]) => !right).map(([, what]) => what);
 }
 
-/* ── artwork ─────────────────────────────────────────────────────── */
+function watchResult(track) {
+  const r = track.result;
+  if (!r || r.status !== 'done') return;
+  pause();
+  state.watching = true;
+  const video = $('player');
+  const url = r.download_url;
+  if (!(video.getAttribute('src') || '').endsWith(url)) video.src = url;
+  $('exact-label').textContent = r.preview ? 'Preview' : 'Rendered video';
+  show(video, true);
+  show($('exact-bar'), true);
+  video.play().catch(() => {});
+}
 
-async function replaceArtwork(file) {
-  const track = state.artFor;
-  state.artFor = null;
+function stopWatching() {
+  if (!state.watching) return;
+  state.watching = false;
+  $('player').pause();
+  show($('player'), false);
+  show($('exact-bar'), false);
+}
+
+/* ── the artwork ─────────────────────────────────────────────────── */
+
+const menu = $('art-menu');
+let menuAnchor = null;
+let menuReturns = false;                  // closed by the keyboard or a choice: give the focus back
+
+/** Make a button open the menu, or close it if it's the one that opened it. */
+function opensArtMenu(anchor, track) {
+  // Pressing it closes the menu (as pressing anywhere does), so remember it was open.
+  let wasOpen = false;
+  anchor.addEventListener('pointerdown', () => { wasOpen = menu.matches(':popover-open') && menuAnchor === anchor; });
+  anchor.addEventListener('click', () => {
+    if (wasOpen) { wasOpen = false; if (menu.matches(':popover-open')) menu.hidePopover(); return; }
+    openArtMenu(track(), anchor);
+  });
+}
+
+function chosen() {
+  menuReturns = true;
+  menu.hidePopover();
+}
+
+/** The choices for a track's artwork, beside whatever was clicked. */
+function openArtMenu(track, anchor) {
+  if (!track || track.problem || track.reading) return;
+  select(track);
+  menuReturns = false;
+  menu.innerHTML = '';
+  const choice = (value, name, enabled = true) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('role', 'menuitemradio');
+    b.setAttribute('aria-checked', String(track.art === value));
+    b.disabled = !enabled;
+    b.innerHTML = `<span class="record-thumb">${enabled ? `<img alt="" src="${artURL(track, value)}">` : ''}</span>`
+      + `<span class="name">${name}</span><svg class="check" aria-hidden="true"><use href="#i-check"/></svg>`;
+    b.addEventListener('click', () => { chosen(); setArt([track], value); });
+    menu.append(b);
+  };
+  const plain = (name, onClick) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'plain';
+    b.setAttribute('role', 'menuitem');
+    b.textContent = name;
+    b.addEventListener('click', () => { chosen(); onClick(); });
+    menu.append(b);
+  };
+  choice('cover', track.cover ? (track.blank ? 'Beatport’s blank cover' : ART_NAMES.cover) : 'No cover in the file', track.cover);
+  choice('dfi', ART_NAMES.dfi);
+  if (track.own) choice(track.own, 'Your image');
+  menu.append(document.createElement('hr'));
+  plain(track.own ? 'Choose another image…' : 'Choose an image…', () => { state.artFor = track; $('art-input').click(); });
+  if (usable().length > 1) plain('Use the DFI artwork on every track', () => setArt(usable(), 'dfi'));
+
+  menuAnchor = anchor;
+  anchor.setAttribute('aria-expanded', 'true');
+  menu.showPopover();
+  const at = anchor.getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight;
+  const below = at.bottom + 6 + h < innerHeight;
+  const left = Math.max(8, Math.min(at.left, innerWidth - w - 8));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${below ? at.bottom + 6 : Math.max(8, at.top - h - 6)}px`;
+  menu.style.setProperty('--origin', `${Math.min(w, at.left - left + 24)}px ${below ? 'top' : 'bottom'}`);
+  (menu.querySelector('[aria-checked=true]') || menu.querySelector('button')).focus({ focusVisible: false });
+}
+
+function wireMenu() {
+  menu.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') menuReturns = true;
+    const items = [...menu.querySelectorAll('button:not(:disabled)')];
+    const at = items.indexOf(document.activeElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[e.key];
+    if (to === undefined) { if (e.key === 'Tab') menu.hidePopover(); return; }
+    e.preventDefault();
+    e.stopPropagation();
+    items[(to + items.length) % items.length].focus();
+  });
+  menu.addEventListener('toggle', (e) => {
+    if (e.newState === 'open') return;
+    menuAnchor?.setAttribute('aria-expanded', 'false');
+    if (menuReturns) menuAnchor?.focus({ focusVisible: false });
+    menuReturns = false;
+  });
+}
+
+/** Give tracks an artwork, with a way back if it was more than one. */
+function setArt(tracks, value) {
+  const before = new Map(tracks.map((t) => [t, t.art]));
+  const moved = tracks.filter((t) => t.art !== value);
+  for (const t of tracks) t.yours.add('art');
+  for (const t of moved) { t.art = value; changed(t); }
+  if (moved.includes(state.selected)) showTrack();
+  if (moved.length > 1) {
+    notify(`${plural(moved.length, 'track')} changed to the DFI artwork.`, 'ok', false, { label: 'Undo', run: () => {
+      for (const [t, art] of before) { t.art = art; changed(t); }
+      showTrack();
+    } });
+  }
+}
+
+async function useOwnArtwork(track, file) {
   if (!track || !file) return;
   const form = new FormData();
   form.append('artwork', file);
   try {
-    const { upload_token: token } = await postForm('/api/upload', form);
-    if (track.override) URL.revokeObjectURL(track.override.url);
-    track.override = { token, url: URL.createObjectURL(file) };
-    staleResult(track);
-    fillRow(track);
+    const { upload_token: token } = await request('/api/upload', { method: 'POST', body: form });
+    track.own = token;
     select(track);
-    showViewer();
-    notify('Artwork replaced. Click it again to choose another.', 'ok');
+    setArt([track], token);
   } catch (error) {
     notify(error.message);
   }
@@ -454,119 +892,295 @@ async function replaceArtwork(file) {
 
 async function render(tracks, preview) {
   if (state.busy || !tracks.length) return;
-  if (tracks.some((t) => t.reading)) { notify('Still reading a track. Give it a second.', 'warn'); return; }
-  const usable = tracks.filter((t) => !t.problem);
-  if (!usable.length) return;
-  state.busy = true;
-  const whole = !preview && usable.length === state.tracks.length;
-  const startedAs = listKey();
-  for (const t of usable) { t.result = { status: 'pending' }; t.made = madeFrom(t, preview); }
-  refresh();
-  show($('batch-progress'), true);
-  $('progress-fill').style.width = '0%';
-  $('progress-text').textContent = preview ? 'Making previews…' : 'Starting…';
+  const chosen = tracks.filter((t) => !t.problem);
+  if (!chosen.length) return;
+  pause();
+  stopWatching();
+  const whole = !preview && chosen.length === usable().length;
+  for (const t of chosen) { t.result = { status: 'pending', preview }; t.made = madeFrom(t); }
+  setBusy(true);
   let job;
   try {
-    const response = await fetch('/api/batch', {
+    job = await request('/api/batch', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         preview,
-        items: usable.map((t) => ({
+        items: chosen.map((t) => ({
           upload_token: t.token, track: t.title.trim(), artist: t.artist.trim(),
-          clip_start: timecode(t.start), artwork_token: t.override ? t.override.token : undefined,
+          clip_start: String(t.start), position: indexOf(t) + 1,
+          artwork: t.art === 'dfi' ? 'dfi' : undefined,
+          artwork_token: t.art === t.own && t.own ? t.own : undefined,
         })),
       }),
     });
-    job = await response.json();
-    if (!response.ok) throw new Error(job.error || 'That couldn’t start.');
   } catch (error) {
     notify(error.message);
-    for (const t of usable) t.result = null;
-    state.busy = false;
-    show($('batch-progress'), false);
-    refresh();
+    for (const t of chosen) t.result = null;
+    setBusy(false);
     return;
   }
-  clearInterval(state.polling);
-  state.polling = setInterval(() => follow(job.id, usable, preview, whole ? startedAs : null), 500);
+  follow({ id: job.id, ids: chosen.map((t) => t.id), preview, whole });
 }
 
-async function follow(jobId, tracks, preview, zipFor) {
-  let job;
-  try { job = await (await fetch(`/api/jobs/${jobId}`)).json(); } catch { return; }
-  $('progress-fill').style.width = `${Math.round((job.progress || 0) * 100)}%`;
-  $('progress-text').textContent = job.message || 'Working…';
-  const items = job.items || [];
-  tracks.forEach((t, i) => {
-    const item = items[i];
-    if (!item) { t.result = { status: 'pending' }; return; }
-    const was = t.result && t.result.status;
-    t.result = { ...item, preview };
-    if (item.status === 'done' && was !== 'done' && state.selected === t) showViewer();
-  });
-  for (const t of tracks) renderState(t);
-  if (job.status === 'done' || job.status === 'error') {
-    clearInterval(state.polling);
-    state.busy = false;
-    show($('batch-progress'), false);
-    if (job.status === 'error') notify(job.error || 'That failed.');
-    const failed = items.filter((i) => i.status === 'error').length;
-    if (failed) notify(`${failed} track${failed === 1 ? '' : 's'} couldn’t be made: hover “Failed” to see why.`, 'warn');
-    // The zip holds the list as it was sent: only offer it while that's still true.
-    if (zipFor && job.zip_url) {
-      state.zip = { url: job.zip_url, made: zipFor };
-      $('zip-download').href = job.zip_url;
+function setBusy(busy) {
+  state.busy = busy;
+  show($('batch-progress'), busy);
+  if (busy) progress(0); else document.title = 'The Dig · DFI Video Maker';
+  for (const t of state.tracks) fillRow(t);
+  refresh();
+  if (state.selected) showAbout();
+}
+
+function progress(fraction) {
+  const percent = Math.round(fraction * 100);
+  $('progress-fill').style.transform = `scaleX(${fraction})`;
+  $('batch-progress').setAttribute('aria-valuenow', String(percent));
+  $('render-all').textContent = state.job && state.job.preview ? `Previewing ${percent}%` : `Rendering ${percent}%`;
+  document.title = `${percent}% · The Dig`;
+}
+
+/** Keep up with a render until it's done (also after a reload part-way through). */
+function follow(job) {
+  state.job = job;
+  saveSession();
+  clearInterval(state.polling);
+  const poll = async () => {
+    let now;
+    try {
+      now = await request(`/api/jobs/${job.id}`);
+    } catch (error) {
+      if (error.status === 404) finish(job, null);    // the app was restarted: it's gone
+      return;                                         // otherwise it may come back
     }
-    if (state.selected && tracks.includes(state.selected)) showViewer();
-    refresh();
+    if (state.job !== job) return;
+    progress(now.progress || 0);
+    take(job, now);
+    if (now.status === 'done' || now.status === 'error') finish(job, now);
+  };
+  state.polling = setInterval(poll, 400);
+  poll();
+}
+
+/** Put a job's results on its tracks. */
+function take(job, now) {
+  (now.items || []).forEach((item, i) => {
+    const t = known.get(job.ids[i]);                  // removed or not: there's Undo
+    if (!t) return;
+    const was = t.result && t.result.status;
+    t.result = { ...item, job: job.id, index: i, preview: job.preview };
+    if (item.status !== was) fillRow(t); else renderSide(t);
+  });
+}
+
+function finish(job, now) {
+  clearInterval(state.polling);
+  state.job = null;
+  const all = job.ids.map((id) => known.get(id)).filter(Boolean);
+  const mine = all.filter((t) => state.tracks.includes(t));
+  if (!now) {
+    for (const t of all) t.result = null;
+    notify('The app was restarted part-way through. Render again.', 'warn');
+  } else if (now.status === 'error') {
+    for (const t of all) if (t.result && t.result.status === 'pending') t.result = null;
+    notify(now.error || 'That failed.');
   }
+  setBusy(false);
+  saveSession();
+  if (!now || now.status === 'error') return;
+  const failed = mine.filter((t) => t.result && t.result.status === 'error').length;
+  if (failed) notify(`${plural(failed, 'track')} couldn’t be made: the reason is under ${failed === 1 ? 'it' : 'each'}.`, 'warn', true);
+  announce(`${plural(mine.length - failed, 'video')} made`);
+  if (job.preview) { if (mine.length === 1 && isDone(mine[0])) { select(mine[0]); watchResult(mine[0]); } return; }
+  // Straight to Downloads: all of it as one zip, or the one file.
+  const made = mine.filter(isFinished);
+  if (job.whole && made.length > 1) downloadNow(zipURL());
+  else if (made.length === 1 && mine.length === 1) downloadNow(fileURL(made[0]));
+}
+
+const isDone = (t) => Boolean(t.result && t.result.status === 'done');
+
+/** The app came back as a new run: what it had made is gone, the tracks aren't. */
+function forgetRenders() {
+  stopWatching();
+  for (const t of state.tracks) if (isDone(t)) t.result = null;
+  for (const t of state.tracks) fillRow(t);
+  refresh();
+  if (state.selected) showAbout();
+  saveSession();
+}
+
+/* ── remembering the list ────────────────────────────────────────── */
+
+const KEPT = ['name', 'title', 'artist', 'start', 'duration', 'token', 'cover', 'blank', 'art', 'own', 'made'];
+let saveTimer = null;
+let restoring = false;
+let outdated = false;                     // the app is open in another tab, which has saved since
+
+function saveSession() {
+  if (restoring || outdated) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 250);
+}
+
+/** Save what's waiting to be saved (nothing, if nothing's changed). */
+function saveNow() {
+  if (!saveTimer || restoring || outdated) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  const kept = state.tracks.filter((t) => t.token);
+  try {
+    localStorage.setItem(SESSION, JSON.stringify({
+      tracks: kept.map((t) => ({
+        ...Object.fromEntries(KEPT.map((k) => [k, t[k]])),
+        result: t.result && t.result.status !== 'pending' && t.result.job
+          ? { job: t.result.job, index: t.result.index, preview: t.result.preview } : null,
+      })),
+      selected: kept.indexOf(state.selected),
+      job: state.job && { ...state.job, ids: state.job.ids.map((id) => kept.findIndex((t) => t.id === id)) },
+    }));
+  } catch { /* private window: fine */ }
+}
+
+/** Another tab changed the list: pick its version up on coming back to this one. */
+function wireOtherTabs() {
+  window.addEventListener('storage', (e) => { if (e.key === SESSION) outdated = true; });
+  const catchUp = () => { if (outdated && !document.hidden && document.hasFocus()) location.reload(); };
+  window.addEventListener('focus', catchUp);
+  document.addEventListener('visibilitychange', catchUp);
+}
+
+/** Pick up the last list, minus anything the app no longer has. */
+async function restoreSession() {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(SESSION) || 'null'); } catch { saved = null; }
+  if (!saved || !saved.tracks || !saved.tracks.length) return;
+  restoring = true;
+  const tracks = saved.tracks.map(({ result, ...details }) => {
+    const track = newTrack({ ...details, reading: false });
+    track.saved = result;
+    return track;
+  });
+  state.tracks.push(...tracks);
+  $('track-list').append(...tracks.map((t) => t.el));
+  for (const t of tracks) fillRow(t);
+  select(tracks[Math.max(0, saved.selected)] || tracks[0]);
+  refresh();
+  const jobs = new Map();
+  const jobNow = (id) => {
+    if (!jobs.has(id)) jobs.set(id, request(`/api/jobs/${id}`).catch(() => null));
+    return jobs.get(id);
+  };
+  const gone = [];
+  await Promise.all(tracks.map(async (t) => {
+    // Only forget a track the app says it doesn't have: not answering isn't that.
+    try { await loadWave(t); } catch (error) { if (error.status === 404) { gone.push(t); return; } }
+    const job = t.saved && await jobNow(t.saved.job);
+    const item = job && (job.items || [])[t.saved.index];
+    if (item && item.status === 'done') t.result = { ...item, ...t.saved };
+    delete t.saved;
+    fillRow(t);
+  }));
+  restoring = false;
+  if (gone.length) {
+    for (const t of gone) t.el.remove();
+    state.tracks = state.tracks.filter((t) => !gone.includes(t));
+    if (gone.includes(state.selected)) select(state.tracks[0] || null);
+    notify(`${plural(gone.length, 'track')} from last time ${gone.length === 1 ? 'is' : 'are'} gone. Add ${gone.length === 1 ? 'it' : 'them'} again.`, 'warn');
+  }
+  refresh();
+  if (state.selected) showAbout();
+  if (saved.job && await jobNow(saved.job.id)) {      // a render was under way
+    const ids = saved.job.ids.map((i) => (tracks[i] ? tracks[i].id : -1));
+    for (const t of tracks) if (ids.includes(t.id)) t.result = { status: 'pending', preview: saved.job.preview };
+    setBusy(true);
+    follow({ ...saved.job, ids });
+  }
+  saveSession();
 }
 
 /* ── wiring ──────────────────────────────────────────────────────── */
 
-function wire() {
-  checkHealth();
-  $('add-tracks').addEventListener('click', () => $('tracks-input').click());
-  $('tracks-empty').addEventListener('click', () => $('tracks-input').click());
-  $('tracks-input').addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });
-  $('art-input').addEventListener('change', (e) => { replaceArtwork(e.target.files[0]); e.target.value = ''; });
-  $('render-all').addEventListener('click', () => render(state.tracks, false));
-  $('preview-all').addEventListener('click', () => render(state.tracks, true));
-
-  // Drop audio anywhere on the page; drop an image on a track's artwork.
+function wireDrop() {
   let depth = 0;
-  document.addEventListener('dragenter', (e) => { e.preventDefault(); depth += 1; document.body.classList.add('is-over'); });
-  document.addEventListener('dragover', (e) => e.preventDefault());
-  document.addEventListener('dragleave', () => { depth -= 1; if (depth <= 0) { depth = 0; document.body.classList.remove('is-over'); } });
+  const over = (on) => document.body.classList.toggle('is-over', on);
+  const carriesFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  document.addEventListener('dragenter', (e) => { if (!carriesFiles(e)) return; e.preventDefault(); depth += 1; over(true); });
+  document.addEventListener('dragover', (e) => { if (carriesFiles(e)) e.preventDefault(); });
+  document.addEventListener('dragleave', (e) => { if (!carriesFiles(e)) return; depth -= 1; if (depth <= 0) { depth = 0; over(false); } });
   document.addEventListener('drop', (e) => {
+    if (!e.dataTransfer?.files?.length) return;
     e.preventDefault();
     depth = 0;
-    document.body.classList.remove('is-over');
-    const files = [...(e.dataTransfer?.files || [])];
-    const art = e.target.closest && e.target.closest('.art');
-    const image = files.find((f) => (f.type || '').startsWith('image/'));
-    if (art && image) {
-      state.artFor = state.tracks.find((t) => t.el.contains(art));
-      replaceArtwork(image);
+    over(false);
+    const files = [...e.dataTransfer.files];
+    // An image dropped on a track, or on the record, becomes its artwork.
+    const image = files.length === 1 && (files[0].type || '').startsWith('image/') ? files[0] : null;
+    if (image) {
+      const row = e.target.closest && e.target.closest('.track');
+      const track = row ? state.tracks.find((t) => t.el === row) : e.target.closest('.viewer-pane') && state.selected;
+      if (track) useOwnArtwork(track, image);
+      else notify('Drop an image on a track to use it as that track’s artwork.', 'warn');
       return;
     }
-    if (files.length) addFiles(files);
+    addFiles(files);
   });
+}
 
-  Sortable.create($('track-list'), { handle: '.grip', animation: 150, onEnd: reorderFromList });
-  // Playing a result stops any clip being listened to.
-  $('player').addEventListener('play', () => {
-    for (const t of state.tracks) if (t.ws?.isPlaying()) t.ws.pause();
-  });
-
-  // Space plays the selected track's clip.
+function wireKeys() {
   document.addEventListener('keydown', (e) => {
-    if (e.key !== ' ' || (e.target.closest && e.target.closest('input, textarea, button'))) return;
-    if (!state.selected) return;
-    e.preventDefault();
-    toggleListen(state.selected);
+    if (e.metaKey || e.ctrlKey || menu.matches(':popover-open')) return;
+    const target = e.target, track = state.selected;
+    if (typing(target)) return;
+    if (e.key === 'Escape') { stopWatching(); return; }
+    if (!track) return;
+    const own = target.matches && target.matches('button, a, input[type=range], video');
+    if (e.key === ' ') {
+      if (own) return;
+      e.preventDefault();
+      togglePlay();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      if (target.matches && target.matches('input[type=range], video')) return;
+      if (!track.peaks) return;
+      e.preventDefault();
+      const size = e.altKey ? 0.1 : e.shiftKey ? 5 : 1;
+      setStart(track, track.start + (e.key === 'ArrowLeft' ? -size : size));
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      if (target.matches && target.matches('input[type=range], video')) return;
+      e.preventDefault();
+      step(e.key === 'ArrowUp' ? -1 : 1);
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && !state.busy) {
+      e.preventDefault();
+      removeTracks([track]);
+    }
   });
+}
+
+function wire() {
+  watchConnection({ onBack: loadMissingWaves, onRestart: () => { if (!state.job) forgetRenders(); } });
+  wireListening();
+  wireMenu();
+  wireDrop();
+  wireKeys();
+  for (const id of ['add-tracks', 'tracks-empty']) $(id).addEventListener('click', () => $('tracks-input').click());
+  $('tracks-input').addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
+  $('art-input').addEventListener('change', (e) => { useOwnArtwork(state.artFor, e.target.files[0]); state.artFor = null; e.target.value = ''; });
+  opensArtMenu($('art-choice'), () => state.selected);
+  $('clear-tracks').addEventListener('click', () => { if (state.tracks.length) removeTracks([...state.tracks]); });
+  $('render-all').addEventListener('click', () => render(usable(), false));
+  $('preview-all').addEventListener('click', () => render(usable(), true));
+  $('exact-close').addEventListener('click', stopWatching);
+  $('player').addEventListener('play', pause);        // one sound at a time
+  guard($('zip-download'), zipURL, finished);
+
+  Sortable.create($('track-list'), {
+    handle: '.handle', animation: 150, easing: 'cubic-bezier(.23, 1, .32, 1)', onEnd: reorderFromList,
+  });
+  new ResizeObserver(() => state.tracks.forEach(drawWave)).observe($('track-list'));
+  window.addEventListener('pagehide', saveNow);
+  wireOtherTabs();
   refresh();
+  showTrack();
+  restoreSession();
 }
 
 wire();

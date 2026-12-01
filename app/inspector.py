@@ -33,6 +33,9 @@ BEATPORT_BLANK = [
 ]
 
 
+DAMAGED = "This file can't be read as audio. It may be damaged: try downloading it again."
+
+
 def is_blank_cover(art) -> bool:
     """Whether a track's embedded cover is just the shop's "no artwork" picture."""
     from PIL import Image
@@ -86,7 +89,8 @@ def inspect_audio(path: str, has_override_artwork: bool = False,
     except Exception as exc:                        # noqa: BLE001
         tags = {}
         result["readable"] = False
-        result["error"] = f"That file could not be read as audio ({exc})."
+        result["error"] = DAMAGED
+        print(f"Couldn't read a track: {exc}")
 
     result["track"] = (tags.get("title") or "").strip()
     result["artist"] = (tags.get("artist") or "").strip()
@@ -104,7 +108,8 @@ def inspect_audio(path: str, has_override_artwork: bool = False,
             result["duration_label"] = _duration_label(result["duration"])
     except Exception as exc:                        # noqa: BLE001
         result["readable"] = False
-        result["error"] = result["error"] or f"Could not read that file ({exc})."
+        result["error"] = result["error"] or DAMAGED
+        print(f"Couldn't read a track: {exc}")      # the detail, in the Terminal window
 
     # Which artwork will the finished video actually use? Same order as the
     # engine, so what is shown here is what gets rendered.

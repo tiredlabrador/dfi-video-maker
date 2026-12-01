@@ -61,8 +61,8 @@ function applyLook() {
   show(grain, look.grain);
   if (look.grain && !grain.style.backgroundImage) grain.style.backgroundImage = grainTile();
   clearInterval(grainTimer);
-  if (look.grain && $('stage').classList.contains('is-footage')) {
-    grainTimer = setInterval(() => {                 // a new grain every couple of frames
+  if (look.grain && state.playing && $('stage').classList.contains('is-footage')) {
+    grainTimer = setInterval(() => {                 // a new grain every couple of frames, while it moves
       grain.style.backgroundPosition = `${Math.random() * 256}px ${Math.random() * 256}px`;
     }, 80);
   }

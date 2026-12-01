@@ -33,6 +33,10 @@ class NotHere(Exception):
     """Something the app doesn't have (any more). Becomes a 404."""
 
 
+class Unreadable(Exception):
+    """It's there, but it can't be used. Becomes a 422: the page must not forget it."""
+
+
 def record_for(audio_path: str | None, choice: str, cfg: gv.RenderConfig,
                resolve) -> Image.Image:
     """
@@ -62,7 +66,8 @@ def waveform(path: str, points: int = WAVE_POINTS) -> dict:
          "-ar", str(rate), "-f", "s16le", "pipe:1"], capture_output=True)
     x = np.frombuffer(result.stdout, dtype=np.int16).astype(np.float32) / 32768.0
     if result.returncode != 0 or x.size == 0:
-        raise NotHere("That file couldn't be read as audio.")
+        raise Unreadable("This file can't be read as audio. It may be damaged: "
+                         "try downloading it again.")
     duration = x.size / rate
     if x.size < points:
         x = np.pad(x, (0, points - x.size))
@@ -94,6 +99,8 @@ class DigService:
             return route(h, query)
         except NotHere as exc:
             return h._error(404, str(exc))
+        except Unreadable as exc:
+            return h._error(422, str(exc))
         except (gv.RenderError, OSError, ValueError) as exc:
             return h._error(400, str(exc) or "That couldn't be shown.")
 
@@ -183,10 +190,14 @@ class DigService:
 
     # -- the finished videos, together ------------------------------------
     def _zip(self, h, query):
-        """Videos from any number of renders, in one zip, in order: files=job:item,job:item"""
+        """
+        Videos from any number of renders, in one zip: files=job:item:number,...
+        (the number is its place in the list; its place here, if not given).
+        """
         videos = []
-        for number, part in enumerate(query.get("files", "").split(","), start=1):
-            job_id, _, index = part.partition(":")
+        for place, part in enumerate(query.get("files", "").split(","), start=1):
+            job_id, index, number = (part.split(":") + ["", ""])[:3]
+            number = int(number) if number.isdigit() and 1 <= int(number) <= 999 else place
             job = self.server.jobs.get(job_id)
             results = getattr(job, "results", None) or []
             if not index.isdigit() or int(index) >= len(results):

@@ -8,13 +8,16 @@ Stops with Ctrl-C. Nothing it makes leaves your machine.
 from __future__ import annotations
 
 import argparse
+import http.client
+import json
 import shutil
 import socket
 import sys
 import threading
+import urllib.request
 import webbrowser
 
-from app.server import create_server
+from app.server import app_version, create_server
 
 BANNER = """
   ┌────────────────────────────────────────────┐
@@ -40,6 +43,16 @@ def _first_free_port(host: str, preferred: int) -> int:
             return 0
 
 
+def _already_running(host: str, port: int) -> str | None:
+    """The version of the app already open on its usual port, or None if it isn't."""
+    try:
+        with urllib.request.urlopen(f"http://{host}:{port}/api/health", timeout=2) as reply:
+            health = json.load(reply)
+            return health.get("version", "older") if "brand_font" in health else None
+    except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
+        return None
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Run the DFI Video Maker locally.")
     parser.add_argument("--port", type=int, default=8790)   # 8765 is used by Flare
@@ -57,6 +70,18 @@ def main(argv=None) -> int:
         return 1
 
     host = "127.0.0.1"
+    running = _already_running(host, args.port)
+    if running is not None:
+        # A second copy would open elsewhere, where the browser remembers nothing.
+        url = f"http://{host}:{args.port}/"
+        if running != app_version():
+            print("\n  There's a new version, but the old one is still open.\n"
+                  "  Close its Terminal window, then run this again. Your track list is kept.\n")
+            return 1
+        print(f"\n  The DFI Video Maker is already open: {url}\n")
+        if not args.no_browser:
+            webbrowser.open(url)
+        return 0
     server = create_server(host=host,
                            port=_first_free_port(host, args.port),
                            verbose=args.verbose)
@@ -69,7 +94,7 @@ def main(argv=None) -> int:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\n  Stopped. Your videos are still in the folder you saved them to.\n")
+        print("\n  Stopped. Anything you downloaded is still in Downloads, and your track list is kept.\n")
     finally:
         server.shutdown()
         server.server_close()
