@@ -79,6 +79,21 @@ def tidy_uploads(folder: str, max_bytes: int = UPLOADS_BYTES) -> None:
         total -= size
 
 
+DROPPED_DAYS = 30                                # dropped videos kept this long since last used
+
+
+def tidy_dropped(folder: str, days: float = DROPPED_DAYS) -> None:
+    """Remove drops (folders of dropped videos) nobody has used for `days`."""
+    if not os.path.isdir(folder):
+        return
+    for entry in os.scandir(folder):
+        try:
+            if entry.is_dir() and time.time() - entry.stat().st_mtime > days * 86400:
+                shutil.rmtree(entry.path, ignore_errors=True)
+        except OSError:
+            continue
+
+
 class BadRequest(ValueError):
     """Something in the request a person needs to fix. Becomes a 400."""
 
@@ -142,6 +157,8 @@ class DiveInService:
         os.makedirs(self.uploads, exist_ok=True)
         os.makedirs(self.outputs, exist_ok=True)
         tidy_uploads(self.uploads)
+        self.dropped = os.path.join(self.uploads, "dropped")
+        tidy_dropped(self.dropped)
         self.jobs = jobs
         self._photos = _LRU(4)
         self._scenes = _LRU(2)
@@ -224,6 +241,8 @@ class DiveInService:
                 payload = self._read_json(h)
                 job = self._start(payload, preview=path.endswith("preview"))
                 return h._json(202, self._job_payload(job))
+            if method == "POST" and path == "/api/divein/dropped":
+                return h._json(200, {"folder": self._dropped(self._read_json(h))})
             if method == "POST" and path == "/api/divein/cover":
                 return h._json(202, self._job_payload(self._cover(self._read_json(h))))
             if method == "POST" and path == "/api/divein/choose-folder":
@@ -252,9 +271,9 @@ class DiveInService:
     # ── uploads ──────────────────────────────────────────────────────────
     def upload(self, h) -> dict:
         kind = parse_qs(urlparse(h.path).query).get("kind", [""])[0]
-        if kind not in ("photo", "audio"):
+        if kind not in ("photo", "audio", "video"):
             h._drain_body()
-            raise BadRequest("Upload kind must be photo or audio.")
+            raise BadRequest("Upload kind must be photo, audio or video.")
         length = h._content_length()
         if length <= 0:
             raise BadRequest("The upload was empty.")
@@ -292,7 +311,7 @@ class DiveInService:
                     raise BadRequest("That photo couldn't be opened. JPG or PNG works; "
                                      "iPhone HEIC photos need exporting as JPG first.")
                 info.update(width=photo.width, height=photo.height)
-            else:
+            elif kind == "audio":
                 info["duration"] = self._duration(tmp)
             os.replace(tmp, final)
         finally:
@@ -919,6 +938,36 @@ class DiveInService:
         self._files[job.id] = files
         self._sync[job.id] = sync
         return job
+
+    def _dropped(self, d: dict) -> str:
+        """
+        A folder holding the videos dropped onto the page (already uploaded),
+        under their own names, to read as clips like any other folder.
+        """
+        files = d.get("files")
+        if not isinstance(files, list) or not files:
+            raise BadRequest("No videos were dropped.")
+        pairs = []
+        for f in files:
+            if not isinstance(f, dict):
+                raise BadRequest("Drop the videos again.")
+            path = self._resolve(f.get("token"), "video")
+            name = os.path.basename(unicodedata.normalize("NFC", str(f.get("name") or "")))
+            if not name or name.startswith(".") or not name.lower().endswith((".mp4", ".mov", ".m4v")):
+                raise BadRequest(f"{name or 'That'} isn't a video this can use (MP4 or MOV).")
+            pairs.append((path, name))
+        key = hashlib.sha1(json.dumps(sorted((os.path.basename(p), n) for p, n in pairs)).encode())
+        folder = os.path.join(self.dropped, key.hexdigest()[:16])
+        os.makedirs(folder, exist_ok=True)
+        for path, name in pairs:
+            target = os.path.join(folder, name)
+            if not os.path.exists(target):
+                try:
+                    os.link(path, target)                # the same file twice costs nothing
+                except OSError:
+                    shutil.copyfile(path, target)
+        os.utime(folder)                                 # in use: kept longest when tidying
+        return folder
 
     def _cover(self, d: dict):
         """Make the 1:1 JPG for SoundCloud, from just the photo."""

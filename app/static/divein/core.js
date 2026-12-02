@@ -29,6 +29,8 @@ const state = {
   overrides: {},
   defaults: null,
   polling: null,
+  task: null,             // what's being made: 'effects', 'divein' or 'cover' (null: not chosen yet)
+  clipsFolder: '',        // Effects: the folder of videos (Dive In's footage folder is separate)
   // The clips
   starts: [],             // clip start times, in seconds
   sources: [],            // for each clip: 'auto' (footage if filmed), 'photo' or 'video'
@@ -175,7 +177,7 @@ function save() {
       colour: state.colour, rings_follow: state.motion, twitch: $('twitch').checked,
       logo: $('logo-on').checked, tape: $('tape-on').checked, name: $('name-on').checked,
       overrides: $('overrides').value, footage_folder: $('footage-folder').value,
-      footage_look: footageLook(), aspect: state.aspect,
+      footage_look: footageLook(), aspect: state.aspect, task: state.task, clips_folder: state.clipsFolder,
     }));
   } catch { /* private window: fine */ }
 }
@@ -191,7 +193,9 @@ function restore() {
   $('twitch').checked = saved.twitch ?? true;
   for (const piece of ['logo', 'tape', 'name']) $(`${piece}-on`).checked = saved[piece] ?? true;
   $('overrides').value = saved.overrides ?? '{}';
-  showFolder(saved.footage_folder ?? '');
+  $('footage-folder').value = saved.footage_folder ?? '';
+  state.clipsFolder = saved.clips_folder ?? (saved.task ? '' : saved.footage_folder ?? '');
+  state.task = ['effects', 'divein', 'cover'].includes(saved.task) ? saved.task : null;
   for (const [k, on] of Object.entries(saved.footage_look || {})) {
     if (k === 'brightness') $('look-brightness').value = String(Number(on) || 0);
     else if ($(`look-${k}`)) $(`look-${k}`).setAttribute('aria-pressed', String(Boolean(on)));

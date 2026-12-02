@@ -32,14 +32,17 @@ function closeExport() {
 
 /** The top bar's buttons: only when there's something to make. */
 function updateActions() {
-  const ready = mode() === 'clips' || (mode() === 'mix' && state.starts.length > 0);
+  const cover = state.task === 'cover';
+  const ready = cover ? Boolean(state.photo) : mode() === 'clips' || (mode() === 'mix' && state.starts.length > 0);
+  $('export-btn').textContent = cover ? 'Export cover' : 'Export';
   $('cover-btn').disabled = Boolean(state.busy);
   $('preview-btn').disabled = !ready || Boolean(state.busy);
   $('export-btn').disabled = !ready;
-  const why = mode() !== 'mix' ? 'Choose some footage first' : 'Add a clip first: double-click the timeline';
+  const why = cover ? 'Choose a photo first' : state.task === 'effects' ? 'Choose some videos first'
+    : !state.audio ? 'Choose the mix first' : 'Add a clip first: double-click the timeline';
   $('export-btn').title = ready ? '' : why;
   $('preview-btn').title = ready ? 'Render a few seconds from the playhead, small, with sound and every effect' : why;
-  if (!ready) closeExport();
+  if (!ready || cover) closeExport();
 }
 
 /** Keep the open panel up to date as clips, the photo or the footage change. */
@@ -323,7 +326,8 @@ function showFiles(job) {
 function wireExport() {
   saver = makeSaver('divein-save-folder', $('save-to'), saverChanged);
   $('export-btn').addEventListener('click', () => {
-    if (exportOpen()) closeExport(); else openExport();
+    if (state.task === 'cover') exportCover();
+    else if (exportOpen()) closeExport(); else openExport();
   });
   $('export-close').addEventListener('click', closeExport);
   $('export-go').addEventListener('click', startExport);

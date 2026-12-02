@@ -43,14 +43,22 @@
 <div class="editor" id="editor">
   <!-- ══ Project: what goes in ══════════════════════════════════════ -->
   <aside class="pane pane--project" aria-label="Project">
-    <section class="section">
-      <div class="section-head"><h2>Footage</h2><span class="tag" id="footage-tag" hidden>optional</span></div>
+    <div class="task-bar">
+      <div class="seg" role="radiogroup" aria-label="What you're making" id="task-choice">
+        <button type="button" role="radio" data-value="effects" aria-checked="false" title="The DFI look and graphics on videos">Effects</button>
+        <button type="button" role="radio" data-value="divein" aria-checked="false" title="Clips cut from a DJ set">Dive In</button>
+        <button type="button" role="radio" data-value="cover" aria-checked="false" title="A 1:1 JPG for SoundCloud">Cover</button>
+      </div>
+    </div>
+    <section class="section" id="footage-section">
+      <div class="section-head"><h2 id="footage-heading">Footage</h2><span class="tag" id="footage-tag" hidden>optional</span></div>
       <button type="button" class="filecard" id="footage-drop">
         <span class="thumb"><svg><use href="#i-film"/></svg></span>
         <span class="what"><span class="name" id="footage-label">Choose a folder of clips</span>
           <span class="sub" id="footage-hint">or drop them anywhere</span></span>
       </button>
       <input type="hidden" id="footage-folder">
+      <input type="file" id="videos-input" accept="video/*,.mp4,.mov,.m4v" multiple hidden>
       <p class="small muted footage-status" id="footage-status"></p>
       <div class="footage-actions" id="footage-actions" hidden>
         <button type="button" class="link" id="footage-btn" title="Look through the folder again, e.g. after plugging the drive back in">Look again</button>
@@ -114,10 +122,12 @@
 
     <div class="viewer-area" id="viewer-area">
       <div class="stage" id="stage">
-        <div class="stage-empty" id="stage-empty"><p id="empty-title">Drop footage or a mix here</p><p class="muted" id="empty-text"></p>
-          <div class="empty-actions" id="empty-actions" hidden>
-            <button type="button" class="btn" id="empty-footage">Choose footage</button>
-            <button type="button" class="btn btn--ghost" id="empty-mix">Choose a mix</button>
+        <div class="stage-empty" id="stage-empty"><p id="empty-title"></p><p class="muted" id="empty-text"></p>
+          <div class="empty-actions" id="empty-actions" hidden></div>
+          <div class="tasks" id="tasks" hidden>
+            <button type="button" class="task-card" data-task="effects"><strong>Effects on a video</strong><span>The DFI look and graphics on your videos, each made whole with its own sound.</span><span class="needs">Needs: one or more videos</span></button>
+            <button type="button" class="task-card" data-task="divein"><strong>Dive In from a mix</strong><span>Clips cut from a DJ set, with the camera footage or a photo of the DJ.</span><span class="needs">Needs: the mix (a file or SoundCloud link)</span></button>
+            <button type="button" class="task-card" data-task="cover"><strong>Cover for SoundCloud</strong><span>A 1:1 JPG with the tape and the name, from a photo.</span><span class="needs">Needs: a photo</span></button>
           </div></div>
         <div class="frame" id="frame" hidden>
           <img id="still" alt="Live preview" draggable="false" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
@@ -162,7 +172,7 @@
 
   <!-- ══ Style ══════════════════════════════════════════════════════ -->
   <aside class="pane pane--style" aria-label="Style">
-    <section class="section">
+    <section class="section" id="look-section">
       <div class="section-head"><h2>Footage look</h2></div>
       <div class="chips" id="look-chips">
         <button type="button" class="chip" id="look-bw" aria-pressed="true">Black &amp; white</button>
@@ -189,12 +199,12 @@
         <button type="button" role="radio" data-value="green" aria-checked="false" title="Green" aria-label="Green"><i style="background:#3dff00"></i></button>
         <button type="button" role="radio" data-value="white" aria-checked="false" title="White" aria-label="White"><i style="background:#ffffff"></i></button>
       </div>
-      <label class="switch">Rings<input type="checkbox" id="rings-on" checked></label>
+      <label class="switch not-cover">Rings<input type="checkbox" id="rings-on" checked></label>
       <div class="seg" role="radiogroup" aria-label="The rings move with" id="motion-choice">
         <button type="button" role="radio" data-value="level" aria-checked="true">Follow volume</button>
         <button type="button" role="radio" data-value="kicks" aria-checked="false">Follow kicks</button>
       </div>
-      <label class="switch" title="The ghost jumps on each hit in the sound">Twitch on hits<input type="checkbox" id="twitch" checked></label>
+      <label class="switch not-cover" title="The ghost jumps on each hit in the sound">Twitch on hits<input type="checkbox" id="twitch" checked></label>
     </section>
 
     <section class="section">
@@ -267,6 +277,7 @@
 <script src="/static/divein/media.js"></script>
 <script src="/static/divein/clips.js"></script>
 <script src="/static/divein/export.js"></script>
+<script src="/static/divein/task.js"></script>
 <script src="/static/divein/main.js"></script>
 </body>
 </html>

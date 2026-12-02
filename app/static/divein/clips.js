@@ -12,9 +12,10 @@
 'use strict';
 
 function mode() {
-  if (state.audio) return 'mix';
-  if (state.clips) return 'clips';
-  return state.photo ? 'cover' : 'none';
+  if (state.task === 'divein') return state.audio ? 'mix' : 'none';
+  if (state.task === 'effects') return state.clips ? 'clips' : 'none';
+  if (state.task === 'cover') return state.photo ? 'cover' : 'none';
+  return 'none';
 }
 
 /** The clip being worked on in clips mode, or null. */
@@ -35,20 +36,25 @@ function updateMode() {
   document.body.classList.toggle('mode-mix', m === 'mix');
   document.body.classList.toggle('mode-none', m === 'none');
   document.body.classList.toggle('mode-cover', m === 'cover');
-  show($('footage-tag'), m === 'mix');
-  show($('mix-tag'), m !== 'mix');
+  for (const t of ['effects', 'divein', 'cover']) document.body.classList.toggle(`task-${t}`, state.task === t);
+  document.body.classList.toggle('no-task', !state.task);
+  setSegment('task-choice', state.task || '');
+  $('footage-heading').textContent = state.task === 'effects' ? 'Videos' : 'Footage';
+  showFolder(state.task === 'effects' ? state.clipsFolder : $('footage-folder').value);
+  show($('footage-tag'), state.task === 'divein');
+  show($('mix-tag'), false);
   show($('audio-actions'), m === 'mix');
   show($('soundcloud-link'), m !== 'mix');
-  show($('photo-actions'), Boolean(state.photo));
+  show($('photo-actions'), Boolean(state.photo) && state.task === 'divein');
   show($('details-section'), m === 'mix' || Boolean(state.photo) || $('tape-on').checked || $('name-on').checked);
   show($('clip-strip'), m === 'clips');
   show($('mix-dock'), m !== 'clips');
-  show($('square-choice'), m === 'mix' || Boolean(state.photo));
+  show($('square-choice'), m === 'mix' && Boolean(state.photo));
   show($('prev-clip'), m === 'clips' || m === 'mix');
   show($('next-clip'), m === 'clips' || m === 'mix');
   $('prev-clip').title = m === 'clips' ? 'Previous clip ([)' : 'Previous clip';
   $('next-clip').title = m === 'clips' ? 'Next clip (])' : 'Next clip';
-  if (m !== 'mix' && !state.photo) state.format = 'portrait';   // the 1:1 cover is the photo's
+  if (m !== 'cover' && !(m === 'mix' && state.photo)) state.format = 'portrait';
   setSegment('format-choice', state.format === 'square' ? 'square' : state.aspect);
   // In clips mode the footage plays its own sound; with a mix, the mix's.
   $('footage').muted = m !== 'clips';

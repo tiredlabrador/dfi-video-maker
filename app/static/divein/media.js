@@ -167,12 +167,17 @@ const VIDEO_FILE = /\.(mp4|mov|m4v)$/i;
 
 /** Show the chosen folder (or none) on the footage box. */
 function showFolder(path) {
-  $('footage-folder').value = path || '';
+  const effects = state.task === 'effects';
+  if (!effects) $('footage-folder').value = path || '';
+  const dropped = /\/dropped\/[0-9a-f]+$/.test(path || '');
   const parts = (path || '').split('/').filter(Boolean);
   const above = parts.slice(parts[0] === 'Volumes' ? 1 : 0, -1);
   const where = `${above.length > 2 ? '… › ' : ''}${above.slice(-2).join(' › ')}`;   // the nearest folders say most
-  $('footage-label').textContent = parts.length ? parts[parts.length - 1] : 'Choose a folder of clips';
-  $('footage-hint').textContent = parts.length ? (where || '/') : 'or drop them anywhere';
+  const names = dropped && state.clips && state.clips.names;
+  $('footage-label').textContent = dropped ? (names && names.length === 1 ? names[0] : `${names ? names.length : 'Your'} videos`)
+    : parts.length ? parts[parts.length - 1] : effects ? 'Choose videos' : 'Choose camera footage';
+  $('footage-hint').textContent = dropped ? 'copied into the app' : parts.length ? (where || '/')
+    : effects ? 'or drop them anywhere' : 'a folder: the mix is found in it';
   $('footage-drop').title = path || 'Click to choose the folder, or drop it anywhere on this page';
   $('footage-drop').classList.toggle('is-set', Boolean(path));
   show($('footage-actions'), Boolean(path));
@@ -184,19 +189,48 @@ function showFolder(path) {
  */
 function useFolder(path, names = null) {
   chosenThisVisit = true;
+  if (state.task === 'effects') state.clipsFolder = path;
   showFolder(path);
   if (names && names.length) {
     $('footage-label').textContent = names.length === 1 ? names[0] : `${names.length} clips`;
   }
   save();
-  if (state.audio) findFootage();
-  else readClips(path, names);
+  if (state.task === 'effects') readClips(path, names);
+  else if (state.audio) findFootage();
+  else $('footage-status').textContent = 'Add the mix: it’s looked for in this footage.';
+}
+
+/** Videos dropped or chosen for Effects: copied into the app, so they work from anywhere. */
+async function useVideos(files) {
+  setTask('effects');
+  const total = files.reduce((sum, f) => sum + f.size, 0);
+  if (total > 4 * 1024 ** 3) {                       // camera footage: read where it is instead
+    locateDropped(null, files.slice(0, 6), files.map((f) => f.name));
+    return;
+  }
+  chosenThisVisit = true;
+  const label = $('footage-label'), hint = $('footage-hint');
+  label.textContent = files.length === 1 ? files[0].name : `${files.length} videos`;
+  try {
+    const kept = [];
+    for (const [i, file] of files.entries()) {
+      hint.textContent = files.length > 1 ? `Copying ${i + 1} of ${files.length}…` : 'Copying…';
+      kept.push({ token: (await upload('video', file)).token, name: file.name });
+    }
+    const { folder } = await (await postJSON('/api/divein/dropped', { files: kept })).json();
+    useFolder(folder, files.map((f) => f.name));
+  } catch (error) {
+    showFolder(state.clipsFolder);
+    setError(error.message);
+  }
 }
 
 function removeFolder() {
   clearInterval(footagePolling);
   forgetClips();
   $('footage-btn').disabled = false;
+  if (state.task === 'effects') state.clipsFolder = '';
+  else $('footage-folder').value = '';
   showFolder('');
   save();
   state.footage = null;
@@ -218,7 +252,7 @@ async function chooseFolder() {
   hint.textContent = 'Choose it in the window that just opened…';
   try {
     const { folder } = await (await postJSON('/api/divein/choose-folder',
-      { start: $('footage-folder').value })).json();
+      { start: state.task === 'effects' ? state.clipsFolder : $('footage-folder').value })).json();
     if (folder) useFolder(folder); else hint.textContent = before;
   } catch (error) {
     hint.textContent = before;
@@ -361,8 +395,6 @@ function removeMix() {
   $('footage-status').textContent = '';
   updateMode();
   startsChanged();
-  const folder = $('footage-folder').value.trim();
-  if (folder) readClips(folder);
 }
 
 /* ── dropping files anywhere ─────────────────────────────────────── */
@@ -370,7 +402,13 @@ function removeMix() {
 function useDroppedFile(file) {
   if (!file) return;
   const isImage = (file.type || '').startsWith('image/') || /\.(jpe?g|png|webp|heic|tiff?)$/i.test(file.name);
-  if (isImage) usePhoto(file); else useAudio(file);
+  if (isImage) {
+    if (state.task !== 'divein') setTask('cover');   // a photo is for a cover, or a Dive In
+    usePhoto(file);
+  } else {
+    setTask('divein');                              // a sound file is a mix
+    useAudio(file);
+  }
 }
 
 function wireMedia() {
@@ -391,10 +429,15 @@ function wireMedia() {
     // A folder, or some videos: the camera footage. Read now: the drop's
     // contents can't be read once this handler returns.
     const entry = e.dataTransfer?.items?.[0]?.webkitGetAsEntry?.();
-    if (entry && entry.isDirectory) { dropFolder(entry); return; }
+    if (entry && entry.isDirectory) {
+      if (state.task !== 'divein') setTask('effects');
+      dropFolder(entry);
+      return;
+    }
     const files = [...(e.dataTransfer?.files || [])];
     if (files.length && files.every((f) => VIDEO_FILE.test(f.name))) {
-      locateDropped(null, files.slice(0, 6), files.map((f) => f.name));
+      if (state.task === 'divein') locateDropped(null, files.slice(0, 6), files.map((f) => f.name));
+      else useVideos(files);
       return;
     }
     useDroppedFile(files[0]);
@@ -409,18 +452,20 @@ function wireMedia() {
     const words = (e.clipboardData?.getData('text/plain') || '').trim();
     if ((!typing || e.target === link) && SOUNDCLOUD.test(words)) {
       e.preventDefault();
+      setTask('divein');
       useSoundCloud(words);
       return;
     }
     // ...except into a text box when there's text to paste.
     if (typing && items.some((i) => i.type === 'text/plain')) return;
     const item = items.find((i) => i.type.startsWith('image/'));
-    if (item) { e.preventDefault(); usePhoto(item.getAsFile()); }
+    if (item) { e.preventDefault(); if (state.task !== 'divein') setTask('cover'); usePhoto(item.getAsFile()); }
   });
-  $('footage-drop').addEventListener('click', chooseFolder);
+  $('footage-drop').addEventListener('click', () => (state.task === 'effects' ? $('videos-input').click() : chooseFolder()));
+  $('videos-input').addEventListener('change', (e) => { useVideos([...e.target.files]); e.target.value = ''; });
   $('footage-btn').addEventListener('click', () => {
-    if (state.audio) { findFootage(); return; }
-    const folder = $('footage-folder').value.trim();
+    if (state.task !== 'effects') { if (state.audio) findFootage(); return; }
+    const folder = state.clipsFolder;
     if (folder) readClips(folder, state.clips && state.clips.folder === folder ? state.clips.names : null);
   });
   $('footage-clear').addEventListener('click', removeFolder);
@@ -434,15 +479,18 @@ let sessionTimer = null;
 function saveSession() {
   clearTimeout(sessionTimer);
   sessionTimer = setTimeout(() => {
+    // Whatever's set aside while you work on something else is kept too.
+    const mix = parked.divein || state, own = parked.effects || state;
+    const clip = own.clips && own.clips.list[own.selected];
     try {
       localStorage.setItem(SESSION, JSON.stringify({
-        audio: state.audio, photo: state.photo, crop: state.crop,
-        starts: state.starts, sources: state.sources, framing: state.framing,
-        footage_zoom: state.footageZoom,
-        selected: state.selected, playhead: state.playhead, view: state.view,
-        clips: state.clips && { folder: state.clips.folder, names: state.clips.names },
-        clip_framing: state.clipFraming, clip_skip: [...state.clipSkip],
-        clip_name: currentClip() && currentClip().name, clip_time: state.clipTime,
+        audio: mix.audio, photo: state.photo, crop: state.crop,
+        starts: mix.starts, sources: mix.sources, framing: mix.framing,
+        footage_zoom: mix.footageZoom,
+        selected: mix.selected, playhead: mix.playhead, view: mix.view,
+        clips: own.clips && { folder: own.clips.folder, names: own.clips.names },
+        clip_framing: own.clipFraming, clip_skip: [...(own.clipSkip || [])],
+        clip_name: clip && clip.name, clip_time: own.clipTime,
       }));
     } catch { /* private window: fine */ }
   }, 300);
@@ -452,10 +500,10 @@ function saveSession() {
 async function restoreSession() {
   let saved;
   try { saved = JSON.parse(localStorage.getItem(SESSION) || 'null'); } catch { saved = null; }
-  // No mix to pick up: the clips in the footage folder, on their own.
-  const folder = $('footage-folder').value.trim();
+  // The clips in the Effects folder, on their own.
+  const folder = state.clipsFolder;
   const clipsInstead = () => {
-    if (chosenThisVisit || state.audio || !folder) return;
+    if (chosenThisVisit || !folder) return;
     const same = saved && saved.clips && saved.clips.folder === folder;
     readClips(folder, same ? saved.clips.names : null, saved || {});
   };
@@ -469,11 +517,11 @@ async function restoreSession() {
       await photoChosen(saved.photo, url);
     } else if (photo) notify('The photo from last time is gone: choose it again.', 'warn');
   };
-  if (!saved || !saved.audio || !saved.audio.token) { clipsInstead(); await photoToo(); return; }
+  if (!saved || !saved.audio || !saved.audio.token) { clipsInstead(); await photoToo(); updateMode(); return; }
   // Ask for the mix's outline: if the app still has the file, it answers.
   const check = await fetch(`/api/divein/overview?audio=${encodeURIComponent(saved.audio.token)}`)
     .catch(() => null);
-  if (!check || !check.ok || chosenThisVisit) { clipsInstead(); await photoToo(); return; }
+  if (!check || !check.ok || chosenThisVisit) { clipsInstead(); await photoToo(); updateMode(); return; }
   state.starts = (saved.starts || []).filter((s) => Number.isFinite(s));
   state.sources = saved.sources || [];
   state.framing = saved.framing || [];
@@ -483,7 +531,12 @@ async function restoreSession() {
   state.playhead = Number(saved.playhead) || 0;
   if (saved.view) state.view = { ...state.view, ...saved.view };
   if (saved.crop) state.crop = saved.crop;
+  const working = state.task;
+  state.task = 'divein';                             // the mix is Dive In's...
   await mixChosen(saved.audio, false);
+  if (working !== 'divein') { park('divein'); state.task = working; }   // ...set aside if that's not open
+  clipsInstead();
   await photoToo();
+  updateMode();
   notify('Picked up where you left off.', 'ok');
 }

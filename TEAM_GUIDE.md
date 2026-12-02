@@ -38,38 +38,40 @@ Keys: Space plays and pauses; ↑ ↓ move between tracks; ← → move the clip
 (Shift: 5, Option: a tenth); Delete removes the track. With a number selected,
 ↑ ↓ move that track up and down the list.
 
-## Video Processor: camera clips, and the Dive In mix series
+## Video Processor: effects, the Dive In mix series, and covers
 
-Start with the **Footage**: click the box to choose a folder of clips, or drop a
-folder (or just some clips) anywhere on the page. What happens next depends on
-whether you add a mix.
+It starts by asking what you're making. Pick one, and only what that needs
+appears. Switch at the top left at any time: nothing is lost.
 
-### Clips on their own (no mix)
+### Effects on a video
 
-Each clip is made whole, with its own sound.
+The DFI look and graphics on one or more videos, each made whole with its own
+sound.
 
-1. Your clips appear along the bottom. Click one to show it; drag the bar above
-   them to move through it. Space plays it with its sound.
-2. Drag the picture to frame it; scroll to zoom. **Whole** shows all of it with
-   a blurred copy filling the rest. Clips with black bars start like that, bars
-   removed.
-3. **Style** on the right: the footage look and the graphics. **Details** only
-   appear when the tape or the name is switched on.
-4. **Preview clip** renders a few seconds from where you are, with every effect
+1. Drop the videos anywhere on the page, or **Choose videos** (from anywhere,
+   Google Drive included: they're copied in). For a whole folder of camera
+   footage, **Choose a folder** instead: it's read where it is.
+2. Click a video along the bottom to show it; drag the bar above them to move
+   through it. Space plays it with its sound.
+3. Drag the picture to frame it; scroll to zoom. **Whole** shows all of it with
+   a blurred copy filling the rest. Videos with black bars start like that.
+4. **Style** on the right: the look and the graphics. **Details** only matter
+   when the tape or the name is on.
+5. **Preview clip** renders a few seconds from where you are, with every effect
    (the ghost only shows here and in the export). Then **Export**: untick any
-   clips you don't want.
+   you don't want.
 
 Keys: Space plays and pauses; ← → move 1 second (Shift: 5); [ and ] go to the
-previous or next clip.
+previous or next video.
 
-### Dive In: clips cut from a mix
+### Dive In from a mix
 
 A video per clip, made from the DJ's photo or the camera footage.
 
 1. **Mix**: drop it anywhere on the page, or paste its SoundCloud link (unlisted
-   ones work: on the track, Share, then Copy link). The footage (if chosen) is searched
-   for it; the white strip on the timeline shows what was filmed. **Remove**
-   under the mix goes back to the clips on their own.
+   ones work: on the track, Share, then Copy link). Choose the camera footage's
+   folder (optional) and the mix is found in it: the white strip on the
+   timeline shows what was filmed.
 2. **Photo** (optional): for photo clips and the cover. **Details**: the artist's
    name and the episode, e.g. `02.01`.
 3. **Clips**: click the timeline to move the playhead (the viewer shows that
@@ -86,11 +88,11 @@ page remembers where you were, even after a restart. If a name uses a letter
 the brand font doesn't have (Ł, Č, Ж and the like), the page warns you: it won't
 appear in the video.
 
-### The cover for SoundCloud
+### Cover for SoundCloud
 
-Choose a **Photo** (nothing else is needed), fill in the artist and episode,
-drag the picture to frame it, then **Export cover (1:1 JPG)** under the photo.
-It's separate from the videos, so make it whenever you like.
+Choose a photo, fill in the artist and episode, drag the picture to frame it,
+then **Export cover**. (In a Dive In, **Export cover (1:1 JPG)** under the
+photo makes it from the same photo.)
 
 ## Saving
 

@@ -115,6 +115,27 @@ body.divein:is(.mode-clips, .mode-mix) { --toast-bottom: 206px; }
   transition: transform .16s var(--ease-out), visibility 0s .16s;       /* out: quick */
 }
 .export-panel.is-open { transform: none; visibility: visible; transition: transform .28s var(--ease-drawer), visibility 0s; }
+.task-bar { padding: .75rem .9rem; border-bottom: 1px solid var(--line); }
+.task-bar .seg button { padding: .38rem .4rem; }
+.pane--project { display: flex; flex-direction: column; }
+.pane--project > * { flex: none; }
+/* Each kind of thing shows only what it needs. */
+.task-effects :is(#mix-section, #photo-section),
+.task-cover :is(#footage-section, #mix-section),
+.task-cover :is(#look-section, .not-cover, #motion-choice, #preview-btn),
+.no-task :is(#footage-section, #mix-section, #photo-section, #details-section) { display: none !important; }
+.no-task .pane--style > * { visibility: hidden; }
+.task-divein #mix-section { order: -1; }
+.task-bar { order: -2; }
+.tasks { display: grid; gap: .6rem; width: min(100%, 460px); margin: 1.2rem auto 0; }
+.task-card { display: grid; gap: .2rem; padding: .9rem 1rem; text-align: left; font: inherit; color: var(--text);
+             background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; cursor: pointer;
+             transition: border-color .12s ease, background-color .12s ease, transform .14s var(--ease-out); }
+.task-card:active { transform: scale(.98); }
+.task-card strong { font-size: var(--t-md); }
+.task-card span { font-size: var(--t-sm); color: var(--muted); }
+.task-card .needs { color: var(--faint); font-size: var(--t-xs); }
+@media (hover: hover) and (pointer: fine) { .task-card:hover { border-color: var(--accent); background: var(--panel-2); } }
 .photo-actions { display: flex; align-items: center; justify-content: space-between; gap: .9rem; margin-top: .5rem; }
 /* Just a photo: the cover, and nothing to play. */
 .mode-cover .transport { visibility: hidden; }

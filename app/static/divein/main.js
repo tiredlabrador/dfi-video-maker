@@ -28,9 +28,7 @@ document.addEventListener('DOMContentLoaded', () => {
   wireMedia();
   wireExport();
   wireClips();
-  for (const id of ['empty-footage', 'empty-mix']) {
-    $(id).addEventListener('click', () => (id === 'empty-mix' ? $('audio-input').click() : chooseFolder()));
-  }
+  wireTasks();
 
   wireSegment('colour-choice', (v) => { state.colour = v; renderChips(); drawTimeline(); designChanged(0); });
   wireSegment('motion-choice', (v) => { state.motion = v; designChanged(0); });

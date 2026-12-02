@@ -143,9 +143,9 @@ function updateTime() {
 /** When there's nothing to show, say why and what to do, rather than look broken. */
 function explainEmpty(v) {
   show($('stage-empty'), true);
-  show($('empty-actions'), mode() === 'none');
-  let title = 'Drop footage or a mix here';
-  let text = 'Clips on their own are each made whole. Add a mix (a file or a SoundCloud link) to cut clips from a DJ set.';
+  show($('empty-actions'), mode() === 'none' && Boolean(state.task));
+  show($('tasks'), false);
+  let [title, text] = mode() === 'none' ? taskEmpty() : ['', ''];
   if (mode() === 'clips') {
     title = 'That clip can’t be shown';
     text = 'Is the drive still plugged in? Choose the footage again.';
